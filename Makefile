@@ -26,7 +26,7 @@ all: build
 build:
 	@echo "Building for ARM v7..."
 	@echo "Version: $(VERSION) | Build: $(BUILD_TIME) | Git: $(GIT_HASH)"
-	GOOS=linux GOARCH=arm GOARM=7 go build -ldflags "$(LDFLAGS)" -o $(ARM_BINARY) webserver.go ucp.go gps.go ahrs.go
+	GOOS=linux GOARCH=arm GOARM=7 go build -ldflags "$(LDFLAGS)" -o $(ARM_BINARY) webserver.go hardware.go calibration.go config.go websocket.go ucp.go gps.go ahrs.go
 	@echo "✓ Build complete: $(ARM_BINARY)"
 
 # Deploy to device

@@ -1,0 +1,346 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"time"
+
+	"github.com/gorilla/websocket"
+)
+
+// Get current sensor data (shared between HTTP and WebSocket)
+func getSensorData() (*SensorData, error) {
+	// Get latest telemetry from hardware
+	telemMutex.RLock()
+	telem := latestTelemetry
+	telemMutex.RUnlock()
+
+	if telem == nil {
+		// Wait briefly for first telemetry packet
+		time.Sleep(50 * time.Millisecond)
+		telemMutex.RLock()
+		telem = latestTelemetry
+		telemMutex.RUnlock()
+
+		if telem == nil {
+			return nil, fmt.Errorf("no telemetry data available yet")
+		}
+	}
+
+	// Get GPS data
+	gpsMutex.RLock()
+	gps := currentGPS
+	gpsMutex.RUnlock()
+
+	// Convert UCP telemetry to SDK format
+	ax, ay, az := telem.GetAccelG()
+	gx, gy, gz := telem.GetGyroDPS()
+	mx, my, mz := telem.GetMagUT()
+
+	// Get orientation from AHRS filter (calculates heading from raw magnetometer)
+	roll, pitch, yaw := ahrsFilter.GetEulerAngles()
+
+	// Use our AHRS-calculated heading instead of STM32's
+	// (STM32 heading is available in telem.Heading for debugging if needed)
+	heading := yaw
+
+	data := &SensorData{
+		Battery:     telem.GetBatteryPercent(),
+		SignalLevel: gps.Satellites / 10,
+		Orientation: int(heading), // Legacy field - use AHRS heading
+		Roll:        roll,
+		Pitch:       pitch,
+		Yaw:         heading, // Use AHRS-calculated heading from magnetometer
+		Lamp:        0,
+		Speed:       0,
+		GPSSignal:   gps.Signal,
+		Latitude:    gps.Latitude,
+		Longitude:   gps.Longitude,
+		Vibration:   0.0,
+		Timestamp:   float64(time.Now().Unix()) + float64(time.Now().Nanosecond())/1e9,
+		Accels:      [][]float64{{ax, ay, az, float64(time.Now().Unix())}},
+		Gyros:       [][]float64{{gx, gy, gz, float64(time.Now().Unix())}},
+		Mags:        [][]float64{{mx, my, mz, float64(time.Now().Unix())}},
+		RPMs:        [][]float64{{float64(telem.RPM[0]), float64(telem.RPM[1]), float64(telem.RPM[2]), float64(telem.RPM[3]), float64(time.Now().Unix())}},
+	}
+	return data, nil
+}
+
+// Process incoming commands from WebSocket
+func processCommand(cmd *Command) CommandResponse {
+	// Check if serial port is available
+	serialPortMutex.Lock()
+	port := serialPort
+	serialPortMutex.Unlock()
+
+	if port == nil {
+		return CommandResponse{
+			Success: false,
+			Error:   "Serial port not available",
+		}
+	}
+
+	var err error
+
+	switch cmd.Type {
+	case "motor":
+		var motorCmd MotorCommand
+		if err := json.Unmarshal(cmd.Data, &motorCmd); err != nil {
+			return CommandResponse{Success: false, Error: fmt.Sprintf("Invalid motor command data: %v", err)}
+		}
+		serialPortMutex.Lock()
+		err = WriteMotorControl(port, motorCmd.Speed, motorCmd.Angular)
+		serialPortMutex.Unlock()
+		if err != nil {
+			return CommandResponse{Success: false, Error: fmt.Sprintf("Failed to send motor command: %v", err)}
+		}
+		return CommandResponse{Success: true, Message: fmt.Sprintf("Motor command sent: speed=%d, angular=%d", motorCmd.Speed, motorCmd.Angular)}
+
+	case "keepalive":
+		serialPortMutex.Lock()
+		err = WriteKeepAlive(port)
+		serialPortMutex.Unlock()
+		if err != nil {
+			return CommandResponse{Success: false, Error: fmt.Sprintf("Failed to send keepalive: %v", err)}
+		}
+		return CommandResponse{Success: true, Message: "Keepalive sent"}
+
+	case "imu_start":
+		serialPortMutex.Lock()
+		err = WriteIMUCorrectionStart(port, UICT_IMU)
+		serialPortMutex.Unlock()
+		if err != nil {
+			return CommandResponse{Success: false, Error: fmt.Sprintf("Failed to start IMU calibration: %v", err)}
+		}
+		return CommandResponse{Success: true, Message: "IMU calibration started"}
+
+	case "imu_end":
+		serialPortMutex.Lock()
+		err = WriteIMUCorrectionEnd(port, UICT_IMU)
+		serialPortMutex.Unlock()
+		if err != nil {
+			return CommandResponse{Success: false, Error: fmt.Sprintf("Failed to end IMU calibration: %v", err)}
+		}
+		return CommandResponse{Success: true, Message: "IMU calibration ended"}
+
+	case "mag_start":
+		serialPortMutex.Lock()
+		err = WriteIMUCorrectionStart(port, UICT_MAG)
+		serialPortMutex.Unlock()
+		if err != nil {
+			return CommandResponse{Success: false, Error: fmt.Sprintf("Failed to start mag calibration: %v", err)}
+		}
+		return CommandResponse{Success: true, Message: "Magnetometer calibration started"}
+
+	case "mag_end":
+		serialPortMutex.Lock()
+		err = WriteIMUCorrectionEnd(port, UICT_MAG)
+		serialPortMutex.Unlock()
+		if err != nil {
+			return CommandResponse{Success: false, Error: fmt.Sprintf("Failed to end mag calibration: %v", err)}
+		}
+		return CommandResponse{Success: true, Message: "Magnetometer calibration ended"}
+
+	case "imu_write":
+		var imuWrite IMUWriteCommand
+		if err := json.Unmarshal(cmd.Data, &imuWrite); err != nil {
+			return CommandResponse{Success: false, Error: fmt.Sprintf("Invalid IMU write data: %v", err)}
+		}
+		ucpCmd := &UCPIMUWrite{
+			AccBiasX:  imuWrite.AccBiasX,
+			AccBiasY:  imuWrite.AccBiasY,
+			AccBiasZ:  imuWrite.AccBiasZ,
+			GyroBiasX: imuWrite.GyroBiasX,
+			GyroBiasY: imuWrite.GyroBiasY,
+			GyroBiasZ: imuWrite.GyroBiasZ,
+		}
+		serialPortMutex.Lock()
+		err = WriteIMUCalibration(port, ucpCmd)
+		serialPortMutex.Unlock()
+		if err != nil {
+			return CommandResponse{Success: false, Error: fmt.Sprintf("Failed to write IMU calibration: %v", err)}
+		}
+		return CommandResponse{Success: true, Message: "IMU calibration written"}
+
+	case "mag_write":
+		var magWrite MagWriteCommand
+		if err := json.Unmarshal(cmd.Data, &magWrite); err != nil {
+			return CommandResponse{Success: false, Error: fmt.Sprintf("Invalid mag write data: %v", err)}
+		}
+		ucpCmd := &UCPMagWrite{
+			MagBiasX: magWrite.MagBiasX,
+			MagBiasY: magWrite.MagBiasY,
+			MagBiasZ: magWrite.MagBiasZ,
+		}
+		serialPortMutex.Lock()
+		err = WriteMagCalibration(port, ucpCmd)
+		serialPortMutex.Unlock()
+		if err != nil {
+			return CommandResponse{Success: false, Error: fmt.Sprintf("Failed to write mag calibration: %v", err)}
+		}
+
+		// Persist calibration to file
+		if err := saveMagCalibration(magWrite.MagBiasX, magWrite.MagBiasY, magWrite.MagBiasZ); err != nil {
+			return CommandResponse{Success: false, Error: fmt.Sprintf("Failed to save mag calibration: %v", err)}
+		}
+
+		return CommandResponse{Success: true, Message: "Magnetometer calibration written and persisted"}
+
+	case "imu_read":
+		// Read calibration from /data/imu.json instead of from STM32
+		// (STM32 firmware doesn't respond to incoming 0x08 commands)
+		cal, err := readCalibration()
+		if err != nil {
+			return CommandResponse{Success: false, Error: fmt.Sprintf("Failed to read calibration file: %v", err)}
+		}
+
+		// Store calibration data for WebSocket to send
+		calibrationMutex.Lock()
+		latestCalibration = cal
+		calibrationMutex.Unlock()
+
+		// Broadcast to all WebSocket connections immediately
+		broadcastCalibration(latestCalibration)
+
+		return CommandResponse{Success: true, Message: "Calibration data read from /data/imu.json"}
+
+	default:
+		return CommandResponse{
+			Success: false,
+			Error:   fmt.Sprintf("Unknown command type: %s", cmd.Type),
+		}
+	}
+}
+
+// Data endpoint handler - aggregates sensor data
+func handleDataEndpoint(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	data, err := getSensorData()
+	if err != nil {
+		http.Error(w, fmt.Sprintf(`{"error":"%s"}`, err.Error()), http.StatusServiceUnavailable)
+		return
+	}
+
+	json.NewEncoder(w).Encode(data)
+}
+
+// WebSocket handler for streaming sensor data
+func handleWebSocket(w http.ResponseWriter, r *http.Request) {
+	// Upgrade HTTP connection to WebSocket
+	conn, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		log.Printf("WebSocket upgrade error: %v", err)
+		return
+	}
+	defer conn.Close()
+
+	// Register this connection
+	wsConnectionsMutex.Lock()
+	wsConnections[conn] = true
+	connCount := len(wsConnections)
+	wsConnectionsMutex.Unlock()
+	log.Printf("WebSocket client connected (total: %d)", connCount)
+
+	// Unregister when function exits
+	defer func() {
+		wsConnectionsMutex.Lock()
+		delete(wsConnections, conn)
+		remaining := len(wsConnections)
+		wsConnectionsMutex.Unlock()
+		log.Printf("WebSocket client disconnected (remaining: %d)", remaining)
+	}()
+
+	// Get sample rate from query parameter (default 10Hz)
+	rateStr := r.URL.Query().Get("hz")
+	hz := 10.0
+	if rateStr != "" {
+		if parsed, err := fmt.Sscanf(rateStr, "%f", &hz); err == nil && parsed == 1 {
+			if hz < 0.1 {
+				hz = 0.1
+			}
+			if hz > 100 {
+				hz = 100
+			}
+		}
+	}
+
+	interval := time.Duration(1000.0/hz) * time.Millisecond
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	log.Printf("WebSocket client connected, streaming at %.1f Hz", hz)
+
+	// Set write deadline to prevent hanging
+	pingTicker := time.NewTicker(30 * time.Second)
+	defer pingTicker.Stop()
+
+	// Channel to signal when to close
+	done := make(chan struct{})
+
+	// Start goroutine to read incoming commands
+	go func() {
+		defer close(done)
+		for {
+			var cmd Command
+			err := conn.ReadJSON(&cmd)
+			if err != nil {
+				if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
+					log.Printf("WebSocket read error: %v", err)
+				}
+				return
+			}
+
+			// Process the command
+			response := processCommand(&cmd)
+
+			// Send response back to client
+			conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			if err := conn.WriteJSON(response); err != nil {
+				log.Printf("Failed to send command response: %v", err)
+				return
+			}
+
+			// Log command execution
+			if response.Success {
+				log.Printf("Command executed: type=%s, message=%s", cmd.Type, response.Message)
+			} else {
+				log.Printf("Command failed: type=%s, error=%s", cmd.Type, response.Error)
+			}
+		}
+	}()
+
+	for {
+		select {
+		case <-done:
+			// Command reader goroutine exited, close connection
+			return
+
+		case <-ticker.C:
+			data, err := getSensorData()
+			if err != nil {
+				// Don't spam logs, just skip this cycle
+				continue
+			}
+
+			// Set write deadline
+			conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+
+			// Send JSON data over WebSocket
+			if err := conn.WriteJSON(data); err != nil {
+				log.Printf("WebSocket write error: %v", err)
+				return
+			}
+
+		case <-pingTicker.C:
+			// Send periodic ping to keep connection alive
+			conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			if err := conn.WriteMessage(websocket.PingMessage, nil); err != nil {
+				log.Printf("WebSocket ping error: %v", err)
+				return
+			}
+		}
+	}
+}
