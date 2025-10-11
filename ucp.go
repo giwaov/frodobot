@@ -112,8 +112,16 @@ func WriteUCPCommand(port io.Writer, commandID uint8) error {
 	return err
 }
 
+// UCPPacket is a generic UCP packet that can hold different payload types
+type UCPPacket struct {
+	Header           UCPHeader
+	Telemetry        *UCPTelemetry
+	Calibration      *UCPCalibrationData
+	CalibrationRequest bool // True if STM32 is requesting calibration data from us
+}
+
 // Read UCP packet from serial port
-func ReadUCPPacket(port io.Reader) (*UCPTelemetry, error) {
+func ReadUCPPacket(port io.Reader) (*UCPPacket, error) {
 	// Look for sync bytes (0xFD 0xFF)
 	syncBuf := make([]byte, 2)
 	syncAttempts := 0
@@ -149,9 +157,14 @@ func ReadUCPPacket(port io.Reader) (*UCPTelemetry, error) {
 	header.ID = headerBuf[2]
 	header.Index = headerBuf[3]
 
-	// Only parse telemetry packets
-	if header.ID != UCP_RPM_REPORT {
-		// Skip this packet - header.Len includes header size, so skip (Len - 4) bytes
+	// Handle different packet types
+	// 0x05 = Telemetry from STM32
+	// 0x06 = IMU calibration data from STM32 (after calibration)
+	// 0x07 = Mag calibration data from STM32 (after calibration)
+	// 0x08 = Calibration read REQUEST from STM32 (we need to respond)
+	if header.ID != UCP_RPM_REPORT && header.ID != UCP_IMU_WRITE &&
+	   header.ID != UCP_MAG_WRITE && header.ID != UCP_IMUMAG_READ {
+		// Skip unsupported packet types
 		skipLen := header.Len - 4
 		skip := make([]byte, skipLen)
 		if _, err := io.ReadFull(port, skip); err != nil {
@@ -160,10 +173,13 @@ func ReadUCPPacket(port io.Reader) (*UCPTelemetry, error) {
 			}
 			return nil, err
 		}
+		// Read and discard CRC
+		crcBuf := make([]byte, 2)
+		io.ReadFull(port, crcBuf)
 		if debugMode {
-			fmt.Printf("[UCP] Skipped non-telemetry packet (ID: 0x%02x, len: %d)\n", header.ID, header.Len)
+			fmt.Printf("[UCP] Skipped unsupported packet (ID: 0x%02x, len: %d)\n", header.ID, header.Len)
 		}
-		return nil, fmt.Errorf("skipping non-telemetry packet (ID: 0x%02x)", header.ID)
+		return nil, fmt.Errorf("skipping unsupported packet (ID: 0x%02x)", header.ID)
 	}
 
 	// Read telemetry payload - header.Len INCLUDES the 4-byte header, so payload is (Len - 4) bytes
@@ -213,59 +229,118 @@ func ReadUCPPacket(port io.Reader) (*UCPTelemetry, error) {
 		return nil, fmt.Errorf("CRC mismatch (calc: 0x%04X, recv: 0x%04X)", calculatedCRC, receivedCRC)
 	}
 
-	telem := &UCPTelemetry{Header: header}
+	// Create packet based on ID
+	packet := &UCPPacket{Header: header}
 
-	// Parse payload (all little-endian) - must match ucp_rep_t structure exactly
-	offset := 0
-	telem.Voltage = binary.LittleEndian.Uint16(payloadBuf[offset : offset+2])
-	offset += 2
-
-	for i := 0; i < 4; i++ {
-		telem.RPM[i] = int16(binary.LittleEndian.Uint16(payloadBuf[offset : offset+2]))
+	if header.ID == UCP_IMUMAG_READ {
+		// This is a calibration read REQUEST from STM32
+		// STM32 is asking US for calibration data
+		packet.CalibrationRequest = true
+		if debugMode {
+			fmt.Printf("[UCP] Received calibration read request from STM32\n")
+		}
+	} else if header.ID == UCP_RPM_REPORT {
+		// Parse telemetry
+		telem := &UCPTelemetry{Header: header}
+		offset := 0
+		telem.Voltage = binary.LittleEndian.Uint16(payloadBuf[offset : offset+2])
 		offset += 2
-	}
 
-	for i := 0; i < 3; i++ {
-		telem.Accel[i] = int16(binary.LittleEndian.Uint16(payloadBuf[offset : offset+2]))
+		for i := 0; i < 4; i++ {
+			telem.RPM[i] = int16(binary.LittleEndian.Uint16(payloadBuf[offset : offset+2]))
+			offset += 2
+		}
+
+		for i := 0; i < 3; i++ {
+			telem.Accel[i] = int16(binary.LittleEndian.Uint16(payloadBuf[offset : offset+2]))
+			offset += 2
+		}
+
+		for i := 0; i < 3; i++ {
+			telem.Gyro[i] = int16(binary.LittleEndian.Uint16(payloadBuf[offset : offset+2]))
+			offset += 2
+		}
+
+		for i := 0; i < 3; i++ {
+			telem.Mag[i] = int16(binary.LittleEndian.Uint16(payloadBuf[offset : offset+2]))
+			offset += 2
+		}
+
+		if offset+2 <= len(payloadBuf) {
+			telem.Heading = int16(binary.LittleEndian.Uint16(payloadBuf[offset : offset+2]))
+			offset += 2
+		}
+
+		if offset+1 <= len(payloadBuf) {
+			telem.StopSwitch = payloadBuf[offset]
+			offset += 1
+		}
+
+		if offset+1 <= len(payloadBuf) {
+			telem.ErrorCode = payloadBuf[offset]
+			offset += 1
+		}
+
+		if offset+2 <= len(payloadBuf) {
+			telem.Reserve = binary.LittleEndian.Uint16(payloadBuf[offset : offset+2])
+			offset += 2
+		}
+
+		if offset+2 <= len(payloadBuf) {
+			telem.Version = binary.LittleEndian.Uint16(payloadBuf[offset : offset+2])
+		}
+
+		packet.Telemetry = telem
+	} else if header.ID == UCP_IMU_WRITE {
+		// Parse IMU calibration packet (0x06) from STM32
+		// This is sent by STM32 after it completes IMU calibration
+		if payloadLen < 12 {
+			return nil, fmt.Errorf("IMU calibration payload too short: %d bytes (expected 12)", payloadLen)
+		}
+
+		cal := &UCPCalibrationData{}
+		offset := 0
+		cal.AccBiasX = binary.LittleEndian.Uint16(payloadBuf[offset : offset+2])
 		offset += 2
-	}
-
-	for i := 0; i < 3; i++ {
-		telem.Gyro[i] = int16(binary.LittleEndian.Uint16(payloadBuf[offset : offset+2]))
+		cal.AccBiasY = binary.LittleEndian.Uint16(payloadBuf[offset : offset+2])
 		offset += 2
-	}
-
-	for i := 0; i < 3; i++ {
-		telem.Mag[i] = int16(binary.LittleEndian.Uint16(payloadBuf[offset : offset+2]))
+		cal.AccBiasZ = binary.LittleEndian.Uint16(payloadBuf[offset : offset+2])
 		offset += 2
-	}
-
-	// Read remaining fields to match C struct exactly
-	if offset+2 <= len(payloadBuf) {
-		telem.Heading = int16(binary.LittleEndian.Uint16(payloadBuf[offset : offset+2]))
+		cal.GyroBiasX = binary.LittleEndian.Uint16(payloadBuf[offset : offset+2])
 		offset += 2
-	}
-
-	if offset+1 <= len(payloadBuf) {
-		telem.StopSwitch = payloadBuf[offset]
-		offset += 1
-	}
-
-	if offset+1 <= len(payloadBuf) {
-		telem.ErrorCode = payloadBuf[offset]
-		offset += 1
-	}
-
-	if offset+2 <= len(payloadBuf) {
-		telem.Reserve = binary.LittleEndian.Uint16(payloadBuf[offset : offset+2])
+		cal.GyroBiasY = binary.LittleEndian.Uint16(payloadBuf[offset : offset+2])
 		offset += 2
+		cal.GyroBiasZ = binary.LittleEndian.Uint16(payloadBuf[offset : offset+2])
+
+		packet.Calibration = cal
+		if debugMode {
+			fmt.Printf("[UCP] Received IMU calibration from STM32: acc=[%d,%d,%d] gyro=[%d,%d,%d]\n",
+				cal.AccBiasX, cal.AccBiasY, cal.AccBiasZ,
+				cal.GyroBiasX, cal.GyroBiasY, cal.GyroBiasZ)
+		}
+	} else if header.ID == UCP_MAG_WRITE {
+		// Parse magnetometer calibration packet (0x07) from STM32
+		// This is sent by STM32 after it completes mag calibration
+		if payloadLen < 6 {
+			return nil, fmt.Errorf("mag calibration payload too short: %d bytes (expected 6)", payloadLen)
+		}
+
+		cal := &UCPCalibrationData{}
+		offset := 0
+		cal.MagBiasX = binary.LittleEndian.Uint16(payloadBuf[offset : offset+2])
+		offset += 2
+		cal.MagBiasY = binary.LittleEndian.Uint16(payloadBuf[offset : offset+2])
+		offset += 2
+		cal.MagBiasZ = binary.LittleEndian.Uint16(payloadBuf[offset : offset+2])
+
+		packet.Calibration = cal
+		if debugMode {
+			fmt.Printf("[UCP] Received mag calibration from STM32: mag=[%d,%d,%d]\n",
+				cal.MagBiasX, cal.MagBiasY, cal.MagBiasZ)
+		}
 	}
 
-	if offset+2 <= len(payloadBuf) {
-		telem.Version = binary.LittleEndian.Uint16(payloadBuf[offset : offset+2])
-	}
-
-	return telem, nil
+	return packet, nil
 }
 
 // Convert raw IMU values to standard units
@@ -369,6 +444,21 @@ type UCPMagWrite struct {
 	MagBiasZ uint16
 }
 
+// IMU/Mag Calibration Read Response (ID 0x08)
+type UCPCalibrationData struct {
+	Header    UCPHeader
+	ErrorCode uint8  // Error code
+	AccBiasX  uint16 // Accelerometer bias X
+	AccBiasY  uint16 // Accelerometer bias Y
+	AccBiasZ  uint16 // Accelerometer bias Z
+	GyroBiasX uint16 // Gyroscope bias X
+	GyroBiasY uint16 // Gyroscope bias Y
+	GyroBiasZ uint16 // Gyroscope bias Z
+	MagBiasX  uint16 // Magnetometer bias X
+	MagBiasY  uint16 // Magnetometer bias Y
+	MagBiasZ  uint16 // Magnetometer bias Z
+}
+
 // Generic UCP packet writer with CRC16
 func writeUCPPacket(port io.Writer, commandID uint8, payload []byte) error {
 	// Calculate total packet length (header + payload)
@@ -467,4 +557,51 @@ func WriteMagCalibration(port io.Writer, cmd *UCPMagWrite) error {
 // WriteIMUMagRead requests to read IMU and magnetometer calibration values (ID 0x08)
 func WriteIMUMagRead(port io.Writer) error {
 	return writeUCPPacket(port, UCP_IMUMAG_READ, nil)
+}
+
+// WriteIMUCalibrationAck sends acknowledgment for received IMU calibration (ID 0x06 + error code)
+func WriteIMUCalibrationAck(port io.Writer, errorCode uint8) error {
+	payload := []byte{errorCode}
+	return writeUCPPacket(port, UCP_IMU_WRITE, payload)
+}
+
+// WriteMagCalibrationAck sends acknowledgment for received mag calibration (ID 0x07 + error code)
+func WriteMagCalibrationAck(port io.Writer, errorCode uint8) error {
+	payload := []byte{errorCode}
+	return writeUCPPacket(port, UCP_MAG_WRITE, payload)
+}
+
+// ParseCalibrationResponse parses a calibration read response packet (ID 0x08)
+func ParseCalibrationResponse(payloadBuf []byte) (*UCPCalibrationData, error) {
+	if len(payloadBuf) < 19 {
+		return nil, fmt.Errorf("calibration payload too short: %d bytes (expected 19)", len(payloadBuf))
+	}
+
+	cal := &UCPCalibrationData{}
+	offset := 0
+
+	cal.ErrorCode = payloadBuf[offset]
+	offset += 1
+
+	cal.AccBiasX = binary.LittleEndian.Uint16(payloadBuf[offset : offset+2])
+	offset += 2
+	cal.AccBiasY = binary.LittleEndian.Uint16(payloadBuf[offset : offset+2])
+	offset += 2
+	cal.AccBiasZ = binary.LittleEndian.Uint16(payloadBuf[offset : offset+2])
+	offset += 2
+
+	cal.GyroBiasX = binary.LittleEndian.Uint16(payloadBuf[offset : offset+2])
+	offset += 2
+	cal.GyroBiasY = binary.LittleEndian.Uint16(payloadBuf[offset : offset+2])
+	offset += 2
+	cal.GyroBiasZ = binary.LittleEndian.Uint16(payloadBuf[offset : offset+2])
+	offset += 2
+
+	cal.MagBiasX = binary.LittleEndian.Uint16(payloadBuf[offset : offset+2])
+	offset += 2
+	cal.MagBiasY = binary.LittleEndian.Uint16(payloadBuf[offset : offset+2])
+	offset += 2
+	cal.MagBiasZ = binary.LittleEndian.Uint16(payloadBuf[offset : offset+2])
+
+	return cal, nil
 }

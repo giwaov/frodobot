@@ -1,0 +1,775 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Sensor Calibration Tool</title>
+    <style>
+        body {
+            font-family: monospace;
+            max-width: 1200px;
+            margin: 20px auto;
+            padding: 20px;
+            background: #1a1a1a;
+            color: #00ff00;
+        }
+        h1 { color: #00ff00; text-align: center; }
+
+        /* Tab Navigation */
+        .tabs {
+            display: flex;
+            gap: 5px;
+            margin: 20px 0;
+            border-bottom: 2px solid #00ff00;
+        }
+        .tab {
+            padding: 15px 30px;
+            background: #0a0a0a;
+            border: 2px solid #00ff00;
+            border-bottom: none;
+            cursor: pointer;
+            color: #00ff00;
+            font-size: 16px;
+            font-family: monospace;
+        }
+        .tab:hover {
+            background: #003300;
+        }
+        .tab.active {
+            background: #004400;
+            font-weight: bold;
+        }
+        .tab-content {
+            display: none;
+        }
+        .tab-content.active {
+            display: block;
+        }
+
+        .panel {
+            border: 2px solid #00ff00;
+            padding: 20px;
+            margin: 20px 0;
+            border-radius: 5px;
+            background: #0a0a0a;
+        }
+        .status {
+            padding: 15px;
+            margin: 10px 0;
+            border-radius: 5px;
+            font-size: 16px;
+        }
+        .connected { background: #004400; color: #00ff00; }
+        .disconnected { background: #440000; color: #ff6666; }
+        .calibrating { background: #444400; color: #ffff00; }
+        button {
+            padding: 15px 30px;
+            margin: 10px 5px;
+            font-size: 16px;
+            cursor: pointer;
+            background: #003300;
+            color: #00ff00;
+            border: 2px solid #00ff00;
+            border-radius: 5px;
+            font-family: monospace;
+        }
+        button:hover { background: #004400; }
+        button:disabled {
+            background: #222;
+            color: #666;
+            border-color: #444;
+            cursor: not-allowed;
+        }
+        #canvas {
+            border: 2px solid #00ff00;
+            background: #000;
+            display: block;
+            margin: 20px auto;
+        }
+        .stats {
+            display: grid;
+            grid-template-columns: 1fr 1fr 1fr;
+            gap: 15px;
+            margin: 20px 0;
+        }
+        .stat-box {
+            background: #001100;
+            padding: 15px;
+            border: 1px solid #00ff00;
+            border-radius: 5px;
+            text-align: center;
+        }
+        .stat-value {
+            font-size: 24px;
+            font-weight: bold;
+            color: #00ff00;
+        }
+        .stat-label {
+            font-size: 12px;
+            color: #00aa00;
+        }
+        #log {
+            background: #000;
+            color: #00ff00;
+            padding: 15px;
+            height: 200px;
+            overflow-y: scroll;
+            font-size: 12px;
+            border: 2px solid #00ff00;
+        }
+        .instructions {
+            background: #002200;
+            padding: 15px;
+            margin: 15px 0;
+            border-left: 4px solid #00ff00;
+        }
+        .instructions ol {
+            margin: 10px 0;
+            padding-left: 25px;
+        }
+        .instructions li {
+            margin: 8px 0;
+        }
+        .error { color: #ff6666; }
+        .success { color: #00ff00; }
+        .warning { color: #ffff00; }
+        .sensor-values {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 10px;
+            margin: 15px 0;
+        }
+        .sensor-value {
+            background: #000;
+            padding: 10px;
+            border: 1px solid #00ff00;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+    <h1>⚙️ SENSOR CALIBRATION TOOL ⚙️</h1>
+
+    <div class="panel">
+        <h3>Connection Status</h3>
+        <div id="connection-status" class="status disconnected">Disconnected</div>
+        <input type="text" id="ws-url" value="ws://10.227.1.117:3000/ws?hz=25" style="width: 300px; padding: 10px; font-family: monospace;">
+        <button onclick="connect()">Connect</button>
+        <button onclick="disconnect()">Disconnect</button>
+    </div>
+
+    <!-- Tab Navigation -->
+    <div class="tabs">
+        <div class="tab active" onclick="switchTab('mag')">🧭 MAGNETOMETER</div>
+        <div class="tab" onclick="switchTab('imu')">📐 IMU (ACC/GYRO)</div>
+    </div>
+
+    <!-- MAGNETOMETER TAB -->
+    <div id="mag-tab" class="tab-content active">
+        <div class="panel">
+            <h3>Magnetometer Calibration Instructions</h3>
+            <div class="instructions">
+                <p><strong>Magnetometer calibration corrects compass heading errors.</strong></p>
+                <ol>
+                    <li>Click <strong>"Start Calibration"</strong></li>
+                    <li>Slowly rotate the robot in all directions:
+                        <ul>
+                            <li>Full 360° rotation on flat ground</li>
+                            <li>Tilt forward/backward while rotating</li>
+                            <li>Tilt left/right while rotating</li>
+                            <li>Try to cover all possible orientations</li>
+                        </ul>
+                    </li>
+                    <li>Collect at least 200 samples (more is better)</li>
+                    <li>Watch the 3D plot - it should form a sphere</li>
+                    <li>Click <strong>"Calculate & Apply"</strong> when done</li>
+                </ol>
+                <p><strong class="warning">⚠️ Keep away from magnetic objects (phones, tools, metal furniture) during calibration!</strong></p>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h3>Calibration Controls</h3>
+            <button id="mag-start-btn" onclick="startMagCalibration()" disabled>Start Calibration</button>
+            <button id="mag-stop-btn" onclick="stopMagCalibration()" disabled>Stop & Calculate</button>
+            <button id="mag-apply-btn" onclick="applyMagCalibration()" disabled>Apply to Robot</button>
+            <button id="mag-read-btn" onclick="readCurrentCalibration()" disabled>Read Current Values</button>
+            <button onclick="clearMagSamples()">Clear Samples</button>
+        </div>
+
+        <div class="panel">
+            <h3>Statistics</h3>
+            <div class="stats">
+                <div class="stat-box">
+                    <div class="stat-value" id="mag-sample-count">0</div>
+                    <div class="stat-label">SAMPLES COLLECTED</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-value" id="mag-sphere-quality">-</div>
+                    <div class="stat-label">SPHERE QUALITY</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-value" id="current-heading">-°</div>
+                    <div class="stat-label">CURRENT HEADING</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h3>3D Magnetometer Visualization</h3>
+            <canvas id="canvas" width="800" height="600"></canvas>
+            <p style="text-align: center; color: #00aa00;">
+                RED = X-axis | GREEN = Y-axis | BLUE = Z-axis | YELLOW = Calculated Center
+            </p>
+        </div>
+
+        <div class="panel">
+            <h3>Magnetometer Results</h3>
+            <div id="mag-results" style="padding: 15px; background: #001100;">
+                <p>No calibration data yet. Start calibration to collect samples.</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- IMU TAB -->
+    <div id="imu-tab" class="tab-content">
+        <div class="panel">
+            <h3>IMU Calibration Instructions</h3>
+            <div class="instructions">
+                <p><strong>IMU calibration corrects accelerometer and gyroscope bias offsets.</strong></p>
+                <ol>
+                    <li><strong class="warning">⚠️ Place robot on a FLAT, LEVEL surface</strong> (table, floor, etc.)</li>
+                    <li><strong class="warning">⚠️ Robot must be COMPLETELY STILL</strong> during calibration</li>
+                    <li>Click <strong>"Start IMU Calibration"</strong></li>
+                    <li>Wait ~10 seconds while the STM32 collects samples</li>
+                    <li>Click <strong>"Stop IMU Calibration"</strong></li>
+                    <li>STM32 will calculate bias values and send them back</li>
+                    <li>Values will be automatically saved to /data/imu.json</li>
+                </ol>
+                <p><strong class="success">✓ This calibration determines zero-point offsets for the sensors.</strong></p>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h3>IMU Controls</h3>
+            <button id="imu-start-btn" onclick="startIMUCalibration()" disabled>Start IMU Calibration</button>
+            <button id="imu-stop-btn" onclick="stopIMUCalibration()" disabled>Stop IMU Calibration</button>
+            <button onclick="readCurrentCalibration()">Read Current Values</button>
+        </div>
+
+        <div class="panel">
+            <h3>Current Sensor Readings</h3>
+            <p style="color: #00aa00; margin-bottom: 10px;">Live values from sensors (should be near zero when stationary):</p>
+            <div class="sensor-values">
+                <div class="sensor-value">
+                    <div style="color: #00aa00; font-size: 12px;">ACC X</div>
+                    <div id="imu-acc-x" style="font-size: 20px;">-</div>
+                </div>
+                <div class="sensor-value">
+                    <div style="color: #00aa00; font-size: 12px;">ACC Y</div>
+                    <div id="imu-acc-y" style="font-size: 20px;">-</div>
+                </div>
+                <div class="sensor-value">
+                    <div style="color: #00aa00; font-size: 12px;">ACC Z</div>
+                    <div id="imu-acc-z" style="font-size: 20px;">-</div>
+                </div>
+                <div class="sensor-value">
+                    <div style="color: #00aa00; font-size: 12px;">GYRO X</div>
+                    <div id="imu-gyro-x" style="font-size: 20px;">-</div>
+                </div>
+                <div class="sensor-value">
+                    <div style="color: #00aa00; font-size: 12px;">GYRO Y</div>
+                    <div id="imu-gyro-y" style="font-size: 20px;">-</div>
+                </div>
+                <div class="sensor-value">
+                    <div style="color: #00aa00; font-size: 12px;">GYRO Z</div>
+                    <div id="imu-gyro-z" style="font-size: 20px;">-</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h3>IMU Calibration Results</h3>
+            <div id="imu-results" style="padding: 15px; background: #001100;">
+                <p>No calibration data yet. Start IMU calibration to collect bias values.</p>
+                <p class="warning">Note: STM32 firmware v41 may or may not send back calibration data (0x06 packets). This is experimental.</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Shared Log Panel -->
+    <div class="panel">
+        <h3>Event Log</h3>
+        <div id="log"></div>
+        <button onclick="clearLog()">Clear Log</button>
+    </div>
+
+    <script>
+        let ws = null;
+        let connected = false;
+        let magCalibrating = false;
+        let imuCalibrating = false;
+        let magSamples = [];
+        let magBiasX = 0, magBiasY = 0, magBiasZ = 0;
+        let currentTab = 'mag';
+
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+
+        function switchTab(tab) {
+            currentTab = tab;
+
+            // Update tab buttons
+            document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+            document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+
+            if (tab === 'mag') {
+                document.querySelectorAll('.tab')[0].classList.add('active');
+                document.getElementById('mag-tab').classList.add('active');
+            } else {
+                document.querySelectorAll('.tab')[1].classList.add('active');
+                document.getElementById('imu-tab').classList.add('active');
+            }
+
+            log(`Switched to ${tab === 'mag' ? 'Magnetometer' : 'IMU'} tab`);
+        }
+
+        function log(message, className = '') {
+            const logDiv = document.getElementById('log');
+            const timestamp = new Date().toLocaleTimeString();
+            const entry = document.createElement('div');
+            entry.className = className;
+            entry.textContent = `[${timestamp}] ${message}`;
+            logDiv.appendChild(entry);
+            logDiv.scrollTop = logDiv.scrollHeight;
+        }
+
+        function updateConnectionStatus(message, isConnected) {
+            const statusDiv = document.getElementById('connection-status');
+            statusDiv.textContent = message;
+            statusDiv.className = `status ${isConnected ? 'connected' : 'disconnected'}`;
+            connected = isConnected;
+
+            // Enable/disable buttons based on connection
+            document.getElementById('mag-start-btn').disabled = !isConnected;
+            document.getElementById('mag-read-btn').disabled = !isConnected;
+            document.getElementById('imu-start-btn').disabled = !isConnected;
+        }
+
+        function connect() {
+            const url = document.getElementById('ws-url').value;
+            log(`Connecting to ${url}...`);
+
+            try {
+                ws = new WebSocket(url);
+
+                ws.onopen = () => {
+                    log('✓ Connected to robot', 'success');
+                    updateConnectionStatus('Connected', true);
+                };
+
+                ws.onmessage = (event) => {
+                    try {
+                        const data = JSON.parse(event.data);
+
+                        if (data.success !== undefined) {
+                            // Command response
+                            console.log('[WS] Command response:', data);
+                            if (data.success) {
+                                log(`✓ ${data.message}`, 'success');
+                            } else {
+                                log(`✗ ${data.error}`, 'error');
+                            }
+                        } else if (data.type === 'calibration') {
+                            // Calibration data received from STM32 (0x06 or 0x07 packet)
+                            console.log('🎯🎯🎯 CALIBRATION DATA RECEIVED 🎯🎯🎯', data);
+                            log('✓ Received calibration data from STM32!', 'success');
+                            displayCalibrationData(data);
+                        } else {
+                            // Telemetry data - don't log to console to reduce spam
+                            // Telemetry data
+                            document.getElementById('current-heading').textContent = Math.round(data.yaw) + '°';
+
+                            // Update IMU live values
+                            if (data.accels && data.accels.length > 0) {
+                                const [ax, ay, az] = data.accels[0];
+                                document.getElementById('imu-acc-x').textContent = ax.toFixed(2) + 'g';
+                                document.getElementById('imu-acc-y').textContent = ay.toFixed(2) + 'g';
+                                document.getElementById('imu-acc-z').textContent = az.toFixed(2) + 'g';
+                            }
+                            if (data.gyros && data.gyros.length > 0) {
+                                const [gx, gy, gz] = data.gyros[0];
+                                document.getElementById('imu-gyro-x').textContent = gx.toFixed(1) + '°/s';
+                                document.getElementById('imu-gyro-y').textContent = gy.toFixed(1) + '°/s';
+                                document.getElementById('imu-gyro-z').textContent = gz.toFixed(1) + '°/s';
+                            }
+
+                            // Collect mag samples if calibrating
+                            if (magCalibrating && data.mags && data.mags.length > 0) {
+                                const [mx, my, mz] = data.mags[0];
+                                magSamples.push({x: mx, y: my, z: mz});
+                                document.getElementById('mag-sample-count').textContent = magSamples.length;
+
+                                if (magSamples.length % 10 === 0) {
+                                    drawMagSamples();
+                                }
+                            }
+                        }
+                    } catch (e) {
+                        log(`Parse error: ${e.message}`, 'error');
+                    }
+                };
+
+                ws.onerror = (error) => {
+                    log(`WebSocket error`, 'error');
+                    updateConnectionStatus('Error', false);
+                };
+
+                ws.onclose = () => {
+                    log('✗ Disconnected from robot', 'error');
+                    updateConnectionStatus('Disconnected', false);
+                };
+
+            } catch (e) {
+                log(`Connection error: ${e.message}`, 'error');
+                updateConnectionStatus('Error', false);
+            }
+        }
+
+        function disconnect() {
+            if (ws) {
+                ws.close();
+                ws = null;
+                log('Disconnecting...');
+            }
+        }
+
+        function sendCommand(type, data = null) {
+            if (!connected || !ws) {
+                log('Not connected!', 'error');
+                return false;
+            }
+
+            const command = {
+                type: type,
+                data: data || {}
+            };
+
+            try {
+                ws.send(JSON.stringify(command));
+                log(`→ Sent command: ${type}`);
+                return true;
+            } catch (e) {
+                log(`Send error: ${e.message}`, 'error');
+                return false;
+            }
+        }
+
+        // ===== MAGNETOMETER CALIBRATION =====
+
+        function startMagCalibration() {
+            if (sendCommand('mag_start')) {
+                magCalibrating = true;
+                magSamples = [];
+                document.getElementById('connection-status').className = 'status calibrating';
+                document.getElementById('connection-status').textContent = 'Calibrating MAG - Rotate robot in all directions';
+                document.getElementById('mag-start-btn').disabled = true;
+                document.getElementById('mag-stop-btn').disabled = false;
+                log('Started magnetometer calibration', 'warning');
+                log('Rotate the robot slowly in all directions...', 'warning');
+            }
+        }
+
+        function stopMagCalibration() {
+            if (sendCommand('mag_end')) {
+                magCalibrating = false;
+                document.getElementById('mag-stop-btn').disabled = true;
+                updateConnectionStatus('Connected - Processing mag calibration', true);
+                log('Stopped mag calibration', 'success');
+
+                calculateMagCalibration();
+            }
+        }
+
+        function calculateMagCalibration() {
+            if (magSamples.length < 50) {
+                log(`Warning: Only ${magSamples.length} samples collected. Need at least 50 for good calibration.`, 'warning');
+                return;
+            }
+
+            // Calculate center of sphere (simple average - bias offsets)
+            let sumX = 0, sumY = 0, sumZ = 0;
+            for (const s of magSamples) {
+                sumX += s.x;
+                sumY += s.y;
+                sumZ += s.z;
+            }
+
+            magBiasX = Math.round(sumX / magSamples.length);
+            magBiasY = Math.round(sumY / magSamples.length);
+            magBiasZ = Math.round(sumZ / magSamples.length);
+
+            // Calculate sphere quality
+            const distances = magSamples.map(s => {
+                const dx = s.x - magBiasX;
+                const dy = s.y - magBiasY;
+                const dz = s.z - magBiasZ;
+                return Math.sqrt(dx*dx + dy*dy + dz*dz);
+            });
+
+            const avgDist = distances.reduce((a,b) => a+b, 0) / distances.length;
+            const variance = distances.reduce((sum, d) => sum + Math.pow(d - avgDist, 2), 0) / distances.length;
+            const stdDev = Math.sqrt(variance);
+            const quality = Math.max(0, 100 - (stdDev / avgDist * 100));
+
+            document.getElementById('mag-sphere-quality').textContent = quality.toFixed(0) + '%';
+
+            const resultsDiv = document.getElementById('mag-results');
+            resultsDiv.innerHTML = `
+                <p><strong>Magnetometer Calibration Complete!</strong></p>
+                <p>Samples collected: <span class="success">${magSamples.length}</span></p>
+                <p>Sphere quality: <span class="${quality > 70 ? 'success' : 'warning'}">${quality.toFixed(1)}%</span> ${quality > 70 ? '(Good)' : '(Try collecting more samples)'}</p>
+                <p><strong>Calculated Bias Offsets:</strong></p>
+                <p>X: ${magBiasX} µT</p>
+                <p>Y: ${magBiasY} µT</p>
+                <p>Z: ${magBiasZ} µT</p>
+                <p class="warning">Click "Apply to Robot" to save these values.</p>
+            `;
+
+            document.getElementById('mag-apply-btn').disabled = false;
+            drawMagSamples();
+            log(`Calculated mag calibration: X=${magBiasX}, Y=${magBiasY}, Z=${magBiasZ}`, 'success');
+        }
+
+        function applyMagCalibration() {
+            const data = {
+                magBiasX: magBiasX & 0xFFFF,
+                magBiasY: magBiasY & 0xFFFF,
+                magBiasZ: magBiasZ & 0xFFFF
+            };
+
+            if (sendCommand('mag_write', data)) {
+                log(`Applied mag calibration to robot`, 'success');
+                document.getElementById('mag-apply-btn').disabled = true;
+            }
+        }
+
+        function clearMagSamples() {
+            magSamples = [];
+            magBiasX = magBiasY = magBiasZ = 0;
+            document.getElementById('mag-sample-count').textContent = '0';
+            document.getElementById('mag-sphere-quality').textContent = '-';
+            document.getElementById('mag-results').innerHTML = '<p>No calibration data yet. Start calibration to collect samples.</p>';
+            document.getElementById('mag-apply-btn').disabled = true;
+            drawMagSamples();
+            log('Cleared all mag samples');
+        }
+
+        // ===== IMU CALIBRATION =====
+
+        function startIMUCalibration() {
+            if (sendCommand('imu_start')) {
+                imuCalibrating = true;
+                document.getElementById('connection-status').className = 'status calibrating';
+                document.getElementById('connection-status').textContent = 'Calibrating IMU - Keep robot still on flat surface';
+                document.getElementById('imu-start-btn').disabled = true;
+                document.getElementById('imu-stop-btn').disabled = false;
+                log('Started IMU calibration', 'warning');
+                log('Keep robot completely still on a flat, level surface...', 'warning');
+
+                const resultsDiv = document.getElementById('imu-results');
+                resultsDiv.innerHTML = `
+                    <p class="warning">⏳ Collecting IMU samples...</p>
+                    <p>STM32 is collecting accelerometer and gyroscope samples.</p>
+                    <p>Wait ~10 seconds, then click "Stop IMU Calibration".</p>
+                `;
+            }
+        }
+
+        function stopIMUCalibration() {
+            if (sendCommand('imu_end')) {
+                imuCalibrating = false;
+                document.getElementById('imu-stop-btn').disabled = true;
+                updateConnectionStatus('Connected - Waiting for IMU calibration data', true);
+                log('Stopped IMU calibration', 'success');
+                log('Waiting for STM32 to send calibration data (0x06 packet)...', 'warning');
+
+                const resultsDiv = document.getElementById('imu-results');
+                resultsDiv.innerHTML = `
+                    <p class="warning">⏳ Waiting for calibration data from STM32...</p>
+                    <p>STM32 should calculate bias values and send them back via 0x06 packet.</p>
+                    <p class="warning">Note: This depends on STM32 firmware v41 implementation.</p>
+                    <p>If no data arrives after 5 seconds, the firmware may not support this feature.</p>
+                `;
+            }
+        }
+
+        // ===== SHARED FUNCTIONS =====
+
+        function readCurrentCalibration() {
+            log('Reading current calibration from /data/imu.json...', 'warning');
+
+            const resultsDiv = currentTab === 'mag' ? document.getElementById('mag-results') : document.getElementById('imu-results');
+            resultsDiv.innerHTML = `<p class="warning">⏳ Loading calibration data...</p>`;
+
+            fetch('/api/calibration')
+                .then(response => {
+                    if (!response.ok) {
+                        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+                    }
+                    return response.json();
+                })
+                .then(data => {
+                    log('✓ Successfully loaded calibration data from /data/imu.json', 'success');
+                    displayCalibrationData({
+                        errorCode: 0,
+                        accBiasX: data.ax || 0,
+                        accBiasY: data.ay || 0,
+                        accBiasZ: data.az || 0,
+                        gyroBiasX: data.gx || 0,
+                        gyroBiasY: data.gy || 0,
+                        gyroBiasZ: data.gz || 0,
+                        magBiasX: data.mx || 0,
+                        magBiasY: data.my || 0,
+                        magBiasZ: data.mz || 0
+                    });
+                })
+                .catch(error => {
+                    log(`✗ Failed to read calibration: ${error.message}`, 'error');
+                    resultsDiv.innerHTML = `
+                        <p class="error">Failed to load calibration data</p>
+                        <p>${error.message}</p>
+                    `;
+                });
+        }
+
+        function displayCalibrationData(data) {
+            const jsonStr = JSON.stringify(data, null, 2);
+            const timestamp = new Date().toISOString().replace(/[:.]/g, '-').substring(0, 19);
+            const filename = `calibration-backup-${timestamp}.json`;
+
+            const html = `
+                <p><strong class="success">✓ Calibration Data Retrieved!</strong></p>
+                <p><strong>Accelerometer Bias:</strong> X=${data.accBiasX}, Y=${data.accBiasY}, Z=${data.accBiasZ}</p>
+                <p><strong>Gyroscope Bias:</strong> X=${data.gyroBiasX}, Y=${data.gyroBiasY}, Z=${data.gyroBiasZ}</p>
+                <p><strong>Magnetometer Bias:</strong> X=${data.magBiasX}, Y=${data.magBiasY}, Z=${data.magBiasZ}</p>
+                <p><strong>Save this as a backup:</strong></p>
+                <pre style="background: #000; color: #0f0; padding: 15px; overflow-x: auto; border: 1px solid #0f0;">${jsonStr}</pre>
+                <button onclick="downloadBackup('${filename}', \`${jsonStr}\`)">💾 Download Backup File</button>
+                <button onclick="copyToClipboard(\`${jsonStr}\`)">📋 Copy to Clipboard</button>
+            `;
+
+            if (currentTab === 'imu') {
+                document.getElementById('imu-results').innerHTML = html;
+            } else {
+                document.getElementById('mag-results').innerHTML = html;
+            }
+
+            log(`Calibration backup ready - save as ${filename}`, 'success');
+        }
+
+        function downloadBackup(filename, jsonStr) {
+            const blob = new Blob([jsonStr], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            log(`Downloaded backup as ${filename}`, 'success');
+        }
+
+        function copyToClipboard(text) {
+            navigator.clipboard.writeText(text).then(() => {
+                log('Calibration data copied to clipboard!', 'success');
+            }).catch(err => {
+                log(`Failed to copy: ${err}`, 'error');
+            });
+        }
+
+        function clearLog() {
+            document.getElementById('log').innerHTML = '';
+        }
+
+        function drawMagSamples() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            if (magSamples.length === 0) {
+                ctx.fillStyle = '#003300';
+                ctx.font = '20px monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText('No samples collected yet', canvas.width/2, canvas.height/2);
+                return;
+            }
+
+            // Find min/max for scaling
+            let minX = Infinity, maxX = -Infinity;
+            let minY = Infinity, maxY = -Infinity;
+            let minZ = Infinity, maxZ = -Infinity;
+
+            for (const s of magSamples) {
+                minX = Math.min(minX, s.x);
+                maxX = Math.max(maxX, s.x);
+                minY = Math.min(minY, s.y);
+                maxY = Math.max(maxY, s.y);
+                minZ = Math.min(minZ, s.z);
+                maxZ = Math.max(maxZ, s.z);
+            }
+
+            const rangeX = maxX - minX;
+            const rangeY = maxY - minY;
+            const rangeZ = maxZ - minZ;
+            const maxRange = Math.max(rangeX, rangeY, rangeZ);
+
+            const centerX = canvas.width / 2;
+            const centerY = canvas.height / 2;
+            const scale = Math.min(canvas.width, canvas.height) * 0.4 / maxRange;
+
+            // Draw axes
+            ctx.strokeStyle = '#333';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(centerX - 100, centerY);
+            ctx.lineTo(centerX + 100, centerY);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(centerX, centerY - 100);
+            ctx.lineTo(centerX, centerY + 100);
+            ctx.stroke();
+
+            // Draw samples
+            for (const s of magSamples) {
+                const x = centerX + (s.x - (minX + maxX)/2) * scale;
+                const y = centerY - (s.y - (minY + maxY)/2) * scale;
+
+                const zNorm = (s.z - minZ) / (maxRange || 1);
+                const r = Math.floor(255 * zNorm);
+                const b = Math.floor(255 * (1 - zNorm));
+
+                ctx.fillStyle = `rgb(${r}, 100, ${b})`;
+                ctx.fillRect(x-1, y-1, 3, 3);
+            }
+
+            // Draw calculated center
+            if (magBiasX || magBiasY || magBiasZ) {
+                const cx = centerX + (magBiasX - (minX + maxX)/2) * scale;
+                const cy = centerY - (magBiasY - (minY + maxY)/2) * scale;
+
+                ctx.strokeStyle = '#ffff00';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.arc(cx, cy, 10, 0, 2*Math.PI);
+                ctx.stroke();
+
+                ctx.fillStyle = '#ffff00';
+                ctx.font = '12px monospace';
+                ctx.fillText(`Center (${magBiasX}, ${magBiasY}, ${magBiasZ})`, cx + 15, cy - 15);
+            }
+        }
+
+        // Initial setup
+        drawMagSamples();
+        log('Calibration tool ready. Connect to robot to begin.');
+    </script>
+</body>
+</html>

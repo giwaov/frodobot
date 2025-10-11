@@ -27,12 +27,18 @@ is_running() {
 }
 
 start_webserver() {
+    DEBUG_MODE="$1"
+
     if is_running; then
         echo "Web server is already running (PID: $(get_pid))"
         return 1
     fi
 
-    echo "Starting web server..."
+    if [ "$DEBUG_MODE" = "debug" ]; then
+        echo "Starting web server in DEBUG mode..."
+    else
+        echo "Starting web server..."
+    fi
 
     # Stop conflicting services to free serial port
     echo "Stopping frodobot services to free serial port..."
@@ -58,7 +64,11 @@ start_webserver() {
     > "$LOG_FILE"
 
     # Start the web server (detached from terminal)
-    nohup "$WEBSERVER_BIN" >> "$LOG_FILE" 2>&1 </dev/null &
+    if [ "$DEBUG_MODE" = "debug" ]; then
+        nohup "$WEBSERVER_BIN" -debug >> "$LOG_FILE" 2>&1 </dev/null &
+    else
+        nohup "$WEBSERVER_BIN" >> "$LOG_FILE" 2>&1 </dev/null &
+    fi
 
     # Save PID
     echo $! > "$PID_FILE"
@@ -153,6 +163,9 @@ case "$1" in
     start)
         start_webserver
         ;;
+    debug)
+        start_webserver debug
+        ;;
     stop)
         stop_webserver
         ;;
@@ -168,10 +181,11 @@ case "$1" in
         show_logs
         ;;
     *)
-        echo "Usage: $0 {start|stop|restart|status|logs}"
+        echo "Usage: $0 {start|debug|stop|restart|status|logs}"
         echo ""
         echo "Commands:"
         echo "  start    - Start web server"
+        echo "  debug    - Start web server in DEBUG mode (verbose logging)"
         echo "  stop     - Stop web server"
         echo "  restart  - Restart web server"
         echo "  status   - Check if web server is running"
@@ -179,6 +193,7 @@ case "$1" in
         echo ""
         echo "Examples:"
         echo "  $0 start    - Start web server"
+        echo "  $0 debug    - Start in debug mode"
         echo "  $0 restart  - Restart web server"
         echo "  $0 status   - Check status"
         echo "  $0 logs     - View logs"

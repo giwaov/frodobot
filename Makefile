@@ -9,6 +9,14 @@ ARM_BINARY = webserver-arm
 REMOTE_PATH = /data/apps/webserver
 LOG_PATH = /data/webserver.log
 
+# Version information
+VERSION := 1.0.0
+BUILD_TIME := $(shell date -u '+%Y-%m-%d_%H:%M:%S_UTC')
+GIT_HASH := $(shell git rev-parse --short HEAD 2>/dev/null || echo "no-git")
+
+# Build flags
+LDFLAGS := -X 'main.Version=$(VERSION)' -X 'main.BuildTime=$(BUILD_TIME)' -X 'main.GitHash=$(GIT_HASH)'
+
 .PHONY: all build deploy restart logs tail status stop clean help start update
 
 # Default target
@@ -17,7 +25,8 @@ all: build
 # Build for ARM v7
 build:
 	@echo "Building for ARM v7..."
-	GOOS=linux GOARCH=arm GOARM=7 go build -o $(ARM_BINARY) webserver.go ucp.go gps.go ahrs.go
+	@echo "Version: $(VERSION) | Build: $(BUILD_TIME) | Git: $(GIT_HASH)"
+	GOOS=linux GOARCH=arm GOARM=7 go build -ldflags "$(LDFLAGS)" -o $(ARM_BINARY) webserver.go ucp.go gps.go ahrs.go
 	@echo "✓ Build complete: $(ARM_BINARY)"
 
 # Deploy to device
@@ -32,16 +41,15 @@ deploy: build
 	adb shell "chmod +x /data/apps/webserver-ctl.sh"
 	@echo "Pushing dashboard HTML..."
 	adb push dashboard.html /data/apps/dashboard.html
+	@echo "Pushing calibration tool..."
+	adb push calibration.html /data/apps/calibration.html
 	@echo "✓ Deploy complete"
 
 # Restart the web server
 restart:
 	@echo "Restarting web server on $(DEVICE_IP)..."
 	adb connect $(DEVICE_IP)
-	@echo "Stopping any running instances..."
-	-@adb shell "killall webserver" 2>/dev/null || true
-	@sleep 1
-	adb shell "/data/apps/webserver-ctl.sh start"
+	adb shell "/data/apps/webserver-ctl.sh restart"
 
 # Deploy and restart in one step (recommended)
 update: deploy restart
