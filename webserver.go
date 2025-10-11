@@ -7,11 +7,19 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/tarm/serial"
+)
+
+// Version information (set via build flags)
+var (
+	Version   = "dev"
+	BuildTime = "unknown"
+	GitHash   = "unknown"
 )
 
 // SDK-compatible data structure
@@ -81,18 +89,24 @@ type CommandResponse struct {
 
 // Global state
 var (
-	debugMode       bool
-	latestTelemetry *UCPTelemetry
-	telemMutex      sync.RWMutex
-	currentGPS      GPSData
-	gpsMutex        sync.RWMutex
-	ahrsFilter      *MadgwickFilter
-	currentStats    Stats
-	statsMutex      sync.RWMutex
-	startTime       time.Time
-	serialPort      io.Writer // Serial port for sending commands
-	serialPortMutex sync.Mutex
-	upgrader        = websocket.Upgrader{
+	debugMode            bool
+	latestTelemetry      *UCPTelemetry
+	telemMutex           sync.RWMutex
+	latestCalibration    *UCPCalibrationData
+	calibrationMutex     sync.RWMutex
+	wsConnections        map[*websocket.Conn]bool // Track all active WebSocket connections
+	wsConnectionsMutex   sync.RWMutex
+	currentGPS           GPSData
+	gpsMutex             sync.RWMutex
+	ahrsFilter           *MadgwickFilter
+	currentStats         Stats
+	statsMutex           sync.RWMutex
+	yawOffset            int     // Yaw offset in degrees
+	yawOffsetMutex       sync.RWMutex
+	startTime            time.Time
+	serialPort           io.Writer // Serial port for sending commands
+	serialPortMutex      sync.Mutex
+	upgrader             = websocket.Upgrader{
 		CheckOrigin: func(r *http.Request) bool {
 			return true // Allow all origins for now
 		},
@@ -139,7 +153,7 @@ func startHardwareReader() {
 			if debugMode && loopCount%100 == 0 {
 				log.Printf("[LOOP] Iteration %d - calling ReadUCPPacket...", loopCount)
 			}
-			telem, err := ReadUCPPacket(port)
+			packet, err := ReadUCPPacket(port)
 			if debugMode && loopCount%100 == 0 {
 				log.Printf("[LOOP] Iteration %d - ReadUCPPacket returned (err=%v)", loopCount, err)
 			}
@@ -177,28 +191,180 @@ func startHardwareReader() {
 			consecutiveErrors = 0
 			packetCount++
 
-			// Update latest telemetry
-			telemMutex.Lock()
-			latestTelemetry = telem
-			telemMutex.Unlock()
+			// Handle different packet types
+			if packet.CalibrationRequest {
+				// STM32 is requesting calibration data from us
+				log.Printf("Received calibration request from STM32, reading /data/imu.json...")
 
-			// Update AHRS filter with new IMU data
-			ax, ay, az := telem.GetAccelG()
-			gx, gy, gz := telem.GetGyroDPS()
-			mx, my, mz := telem.GetMagUT()
+				// Read calibration file
+				calData, err := os.ReadFile("/data/imu.json")
+				if err != nil {
+					log.Printf("Failed to read calibration file: %v", err)
+					continue
+				}
 
-			// Convert gyro from deg/s to rad/s
-			gxRad := gx * 0.0174533
-			gyRad := gy * 0.0174533
-			gzRad := gz * 0.0174533
+				// Parse JSON
+				var imuCal struct {
+					AX int16 `json:"ax"`
+					AY int16 `json:"ay"`
+					AZ int16 `json:"az"`
+					GX int16 `json:"gx"`
+					GY int16 `json:"gy"`
+					GZ int16 `json:"gz"`
+					MX int16 `json:"mx"`
+					MY int16 `json:"my"`
+					MZ int16 `json:"mz"`
+				}
+				if err := json.Unmarshal(calData, &imuCal); err != nil {
+					log.Printf("Failed to parse calibration file: %v", err)
+					continue
+				}
 
-			ahrsFilter.Update(gxRad, gyRad, gzRad, ax, ay, az, mx, my, mz)
+				// Send IMU calibration (0x06)
+				serialPortMutex.Lock()
+				imuCmd := &UCPIMUWrite{
+					AccBiasX:  uint16(imuCal.AX),
+					AccBiasY:  uint16(imuCal.AY),
+					AccBiasZ:  uint16(imuCal.AZ),
+					GyroBiasX: uint16(imuCal.GX),
+					GyroBiasY: uint16(imuCal.GY),
+					GyroBiasZ: uint16(imuCal.GZ),
+				}
+				if err := WriteIMUCalibration(port, imuCmd); err != nil {
+					log.Printf("Failed to send IMU calibration: %v", err)
+				} else {
+					log.Printf("Sent IMU calibration to STM32: acc=[%d,%d,%d] gyro=[%d,%d,%d]",
+						imuCal.AX, imuCal.AY, imuCal.AZ, imuCal.GX, imuCal.GY, imuCal.GZ)
+				}
 
-			// Debug logging
-			if debugMode {
-				roll, pitch, yaw := ahrsFilter.GetEulerAngles()
-				log.Printf("[DEBUG] Accel: [%.2f, %.2f, %.2f]g | Gyro: [%.1f, %.1f, %.1f]°/s | Mag: [%.0f, %.0f, %.0f]µT | Orient: R=%.1f° P=%.1f° Y=%.1f° | Batt: %d%%",
-					ax, ay, az, gx, gy, gz, mx, my, mz, roll, pitch, yaw, telem.GetBatteryPercent())
+				// Send magnetometer calibration (0x07)
+				magCmd := &UCPMagWrite{
+					MagBiasX: uint16(imuCal.MX),
+					MagBiasY: uint16(imuCal.MY),
+					MagBiasZ: uint16(imuCal.MZ),
+				}
+				if err := WriteMagCalibration(port, magCmd); err != nil {
+					log.Printf("Failed to send mag calibration: %v", err)
+				} else {
+					log.Printf("Sent mag calibration to STM32: mag=[%d,%d,%d]",
+						imuCal.MX, imuCal.MY, imuCal.MZ)
+				}
+				serialPortMutex.Unlock()
+
+			} else if packet.Telemetry != nil {
+				telem := packet.Telemetry
+				// Update latest telemetry
+				telemMutex.Lock()
+				latestTelemetry = telem
+				telemMutex.Unlock()
+
+				// Update AHRS filter with new IMU data
+				ax, ay, az := telem.GetAccelG()
+				gx, gy, gz := telem.GetGyroDPS()
+				mx, my, mz := telem.GetMagUT()
+
+				// Convert gyro from deg/s to rad/s
+				gxRad := gx * 0.0174533
+				gyRad := gy * 0.0174533
+				gzRad := gz * 0.0174533
+
+				ahrsFilter.Update(gxRad, gyRad, gzRad, ax, ay, az, mx, my, mz)
+
+				// Log firmware version on first packet
+				if packetCount == 1 {
+					log.Printf("STM32 Firmware Version: %d (0x%04X)", telem.Version, telem.Version)
+				}
+
+				// Debug logging
+				if debugMode {
+					roll, pitch, yaw := ahrsFilter.GetEulerAngles()
+					log.Printf("[DEBUG] Accel: [%.2f, %.2f, %.2f]g | Gyro: [%.1f, %.1f, %.1f]°/s | Mag: [%.0f, %.0f, %.0f]µT | STM32_Heading: %d° | AHRS: R=%.1f° P=%.1f° Y=%.1f° | Batt: %d%%",
+						ax, ay, az, gx, gy, gz, mx, my, mz, telem.Heading, roll, pitch, yaw, telem.GetBatteryPercent())
+				}
+			} else if packet.Calibration != nil {
+				log.Printf("Received calibration data (ID 0x%02X): AccBias=[%d,%d,%d] GyroBias=[%d,%d,%d] MagBias=[%d,%d,%d]",
+					packet.Header.ID,
+					packet.Calibration.AccBiasX, packet.Calibration.AccBiasY, packet.Calibration.AccBiasZ,
+					packet.Calibration.GyroBiasX, packet.Calibration.GyroBiasY, packet.Calibration.GyroBiasZ,
+					packet.Calibration.MagBiasX, packet.Calibration.MagBiasY, packet.Calibration.MagBiasZ)
+
+				// Send proper ACK packet with error code 0 (success)
+				serialPortMutex.Lock()
+				if packet.Header.ID == UCP_IMU_WRITE {
+					if err := WriteIMUCalibrationAck(port, 0); err != nil {
+						log.Printf("Failed to send IMU ACK: %v", err)
+					} else {
+						log.Printf("Sent IMU ACK (0x06 + error=0)")
+					}
+				} else if packet.Header.ID == UCP_MAG_WRITE {
+					if err := WriteMagCalibrationAck(port, 0); err != nil {
+						log.Printf("Failed to send mag ACK: %v", err)
+					} else {
+						log.Printf("Sent mag ACK (0x07 + error=0)")
+					}
+				}
+				serialPortMutex.Unlock()
+
+				// Store calibration response
+				calibrationMutex.Lock()
+				latestCalibration = packet.Calibration
+				calibrationMutex.Unlock()
+
+				// Broadcast to all WebSocket connections immediately
+				broadcastCalibration(packet.Calibration)
+
+				// Persist calibration data to /data/imu.json
+				// Read existing calibration file
+				existingData, err := os.ReadFile("/data/imu.json")
+				if err != nil {
+					log.Printf("Failed to read /data/imu.json for update: %v", err)
+				} else {
+					// Parse existing calibration
+					var calData struct {
+						AX int16 `json:"ax"`
+						AY int16 `json:"ay"`
+						AZ int16 `json:"az"`
+						GX int16 `json:"gx"`
+						GY int16 `json:"gy"`
+						GZ int16 `json:"gz"`
+						MX int16 `json:"mx"`
+						MY int16 `json:"my"`
+						MZ int16 `json:"mz"`
+					}
+					if err := json.Unmarshal(existingData, &calData); err != nil {
+						log.Printf("Failed to parse /data/imu.json: %v", err)
+					} else {
+						// Update appropriate fields based on packet type
+						if packet.Header.ID == UCP_IMU_WRITE {
+							// Update accelerometer and gyroscope calibration
+							calData.AX = int16(packet.Calibration.AccBiasX)
+							calData.AY = int16(packet.Calibration.AccBiasY)
+							calData.AZ = int16(packet.Calibration.AccBiasZ)
+							calData.GX = int16(packet.Calibration.GyroBiasX)
+							calData.GY = int16(packet.Calibration.GyroBiasY)
+							calData.GZ = int16(packet.Calibration.GyroBiasZ)
+							log.Printf("Updating IMU calibration in /data/imu.json")
+						} else if packet.Header.ID == UCP_MAG_WRITE {
+							// Update magnetometer calibration
+							calData.MX = int16(packet.Calibration.MagBiasX)
+							calData.MY = int16(packet.Calibration.MagBiasY)
+							calData.MZ = int16(packet.Calibration.MagBiasZ)
+							log.Printf("Updating mag calibration in /data/imu.json")
+						}
+
+						// Write back to file with proper formatting
+						updatedData, err := json.MarshalIndent(calData, "", "\t")
+						if err != nil {
+							log.Printf("Failed to marshal updated calibration: %v", err)
+						} else {
+							if err := os.WriteFile("/data/imu.json", updatedData, 0644); err != nil {
+								log.Printf("Failed to write updated calibration to /data/imu.json: %v", err)
+							} else {
+								log.Printf("Successfully saved calibration to /data/imu.json")
+							}
+						}
+					}
+				}
 			}
 
 			// Log and update stats periodically
@@ -254,16 +420,20 @@ func getSensorData() (*SensorData, error) {
 	gx, gy, gz := telem.GetGyroDPS()
 	mx, my, mz := telem.GetMagUT()
 
-	// Get orientation from AHRS filter
+	// Get orientation from AHRS filter (calculates heading from raw magnetometer)
 	roll, pitch, yaw := ahrsFilter.GetEulerAngles()
+
+	// Use our AHRS-calculated heading instead of STM32's
+	// (STM32 heading is available in telem.Heading for debugging if needed)
+	heading := yaw
 
 	data := &SensorData{
 		Battery:     telem.GetBatteryPercent(),
 		SignalLevel: gps.Satellites / 10,
-		Orientation: int(yaw), // Legacy field
+		Orientation: int(heading), // Legacy field - use AHRS heading
 		Roll:        roll,
 		Pitch:       pitch,
-		Yaw:         yaw,
+		Yaw:         heading, // Use AHRS-calculated heading from magnetometer
 		Lamp:        0,
 		Speed:       0,
 		GPSSignal:   gps.Signal,
@@ -391,21 +561,171 @@ func processCommand(cmd *Command) CommandResponse {
 		if err != nil {
 			return CommandResponse{Success: false, Error: fmt.Sprintf("Failed to write mag calibration: %v", err)}
 		}
-		return CommandResponse{Success: true, Message: "Magnetometer calibration written"}
+
+		// Persist calibration to /data/imu.json
+		// Read existing calibration file to preserve acc/gyro values
+		existingData, err := os.ReadFile("/data/imu.json")
+		if err != nil {
+			return CommandResponse{Success: false, Error: fmt.Sprintf("Failed to read existing calibration: %v", err)}
+		}
+
+		// Parse existing calibration
+		var calData struct {
+			AX int16 `json:"ax"`
+			AY int16 `json:"ay"`
+			AZ int16 `json:"az"`
+			GX int16 `json:"gx"`
+			GY int16 `json:"gy"`
+			GZ int16 `json:"gz"`
+			MX int16 `json:"mx"`
+			MY int16 `json:"my"`
+			MZ int16 `json:"mz"`
+		}
+		if err := json.Unmarshal(existingData, &calData); err != nil {
+			return CommandResponse{Success: false, Error: fmt.Sprintf("Failed to parse existing calibration: %v", err)}
+		}
+
+		// Update only magnetometer values
+		calData.MX = int16(magWrite.MagBiasX)
+		calData.MY = int16(magWrite.MagBiasY)
+		calData.MZ = int16(magWrite.MagBiasZ)
+
+		// Write back to file with proper formatting
+		updatedData, err := json.MarshalIndent(calData, "", "\t")
+		if err != nil {
+			return CommandResponse{Success: false, Error: fmt.Sprintf("Failed to marshal calibration: %v", err)}
+		}
+
+		if err := os.WriteFile("/data/imu.json", updatedData, 0644); err != nil {
+			return CommandResponse{Success: false, Error: fmt.Sprintf("Failed to write calibration file: %v", err)}
+		}
+
+		log.Printf("Magnetometer calibration persisted to /data/imu.json: [%d, %d, %d]", calData.MX, calData.MY, calData.MZ)
+		return CommandResponse{Success: true, Message: "Magnetometer calibration written and persisted"}
 
 	case "imu_read":
-		serialPortMutex.Lock()
-		err = WriteIMUMagRead(port)
-		serialPortMutex.Unlock()
+		// Read calibration from /data/imu.json instead of from STM32
+		// (STM32 firmware doesn't respond to incoming 0x08 commands)
+		data, err := os.ReadFile("/data/imu.json")
 		if err != nil {
-			return CommandResponse{Success: false, Error: fmt.Sprintf("Failed to request IMU/mag read: %v", err)}
+			return CommandResponse{Success: false, Error: fmt.Sprintf("Failed to read calibration file: %v", err)}
 		}
-		return CommandResponse{Success: true, Message: "IMU/mag read request sent"}
+
+		// Parse the JSON file
+		var calData struct {
+			AX int16 `json:"ax"`
+			AY int16 `json:"ay"`
+			AZ int16 `json:"az"`
+			GX int16 `json:"gx"`
+			GY int16 `json:"gy"`
+			GZ int16 `json:"gz"`
+			MX int16 `json:"mx"`
+			MY int16 `json:"my"`
+			MZ int16 `json:"mz"`
+		}
+		if err := json.Unmarshal(data, &calData); err != nil {
+			return CommandResponse{Success: false, Error: fmt.Sprintf("Failed to parse calibration file: %v", err)}
+		}
+
+		// Store calibration data for WebSocket to send
+		calibrationMutex.Lock()
+		latestCalibration = &UCPCalibrationData{
+			ErrorCode: 0,
+			AccBiasX:  uint16(calData.AX),
+			AccBiasY:  uint16(calData.AY),
+			AccBiasZ:  uint16(calData.AZ),
+			GyroBiasX: uint16(calData.GX),
+			GyroBiasY: uint16(calData.GY),
+			GyroBiasZ: uint16(calData.GZ),
+			MagBiasX:  uint16(calData.MX),
+			MagBiasY:  uint16(calData.MY),
+			MagBiasZ:  uint16(calData.MZ),
+		}
+		calibrationMutex.Unlock()
+
+		// Broadcast to all WebSocket connections immediately
+		broadcastCalibration(latestCalibration)
+
+		return CommandResponse{Success: true, Message: "Calibration data read from /data/imu.json"}
 
 	default:
 		return CommandResponse{
 			Success: false,
 			Error:   fmt.Sprintf("Unknown command type: %s", cmd.Type),
+		}
+	}
+}
+
+// Load yaw offset from /data/yaw_offset.json
+func loadYawOffset() {
+	data, err := os.ReadFile("/data/yaw_offset.json")
+	if err != nil {
+		log.Printf("No yaw offset file found, using default 0°")
+		return
+	}
+
+	var config struct {
+		YawOffset int `json:"yaw_offset"`
+	}
+	if err := json.Unmarshal(data, &config); err != nil {
+		log.Printf("Failed to parse yaw offset file: %v", err)
+		return
+	}
+
+	yawOffsetMutex.Lock()
+	yawOffset = config.YawOffset
+	yawOffsetMutex.Unlock()
+
+	log.Printf("Loaded yaw offset: %d°", config.YawOffset)
+}
+
+// Save yaw offset to /data/yaw_offset.json
+func saveYawOffset(offset int) error {
+	config := map[string]int{
+		"yaw_offset": offset,
+	}
+
+	data, err := json.MarshalIndent(config, "", "\t")
+	if err != nil {
+		return fmt.Errorf("failed to marshal yaw offset: %v", err)
+	}
+
+	if err := os.WriteFile("/data/yaw_offset.json", data, 0644); err != nil {
+		return fmt.Errorf("failed to write yaw offset file: %v", err)
+	}
+
+	log.Printf("Saved yaw offset: %d°", offset)
+	return nil
+}
+
+// Broadcast calibration data to all connected WebSocket clients
+func broadcastCalibration(cal *UCPCalibrationData) {
+	if cal == nil {
+		return
+	}
+
+	calData := map[string]interface{}{
+		"type":      "calibration",
+		"errorCode": cal.ErrorCode,
+		"accBiasX":  cal.AccBiasX,
+		"accBiasY":  cal.AccBiasY,
+		"accBiasZ":  cal.AccBiasZ,
+		"gyroBiasX": cal.GyroBiasX,
+		"gyroBiasY": cal.GyroBiasY,
+		"gyroBiasZ": cal.GyroBiasZ,
+		"magBiasX":  cal.MagBiasX,
+		"magBiasY":  cal.MagBiasY,
+		"magBiasZ":  cal.MagBiasZ,
+	}
+
+	wsConnectionsMutex.RLock()
+	defer wsConnectionsMutex.RUnlock()
+
+	log.Printf("Broadcasting calibration data to %d WebSocket clients", len(wsConnections))
+	for conn := range wsConnections {
+		conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		if err := conn.WriteJSON(calData); err != nil {
+			log.Printf("Failed to send calibration to WebSocket client: %v", err)
 		}
 	}
 }
@@ -432,6 +752,22 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Close()
+
+	// Register this connection
+	wsConnectionsMutex.Lock()
+	wsConnections[conn] = true
+	connCount := len(wsConnections)
+	wsConnectionsMutex.Unlock()
+	log.Printf("WebSocket client connected (total: %d)", connCount)
+
+	// Unregister when function exits
+	defer func() {
+		wsConnectionsMutex.Lock()
+		delete(wsConnections, conn)
+		remaining := len(wsConnections)
+		wsConnectionsMutex.Unlock()
+		log.Printf("WebSocket client disconnected (remaining: %d)", remaining)
+	}()
 
 	// Get sample rate from query parameter (default 10Hz)
 	rateStr := r.URL.Query().Get("hz")
@@ -533,7 +869,14 @@ func main() {
 	debugMode = *debug
 	startTime = time.Now()
 
+	// Initialize WebSocket connection tracking
+	wsConnections = make(map[*websocket.Conn]bool)
+
+	// Load yaw offset from file
+	loadYawOffset()
+
 	log.Println("=== FRODOBOT WEB SERVER ===")
+	log.Printf("Version: %s | Build: %s | Git: %s", Version, BuildTime, GitHash)
 	log.Println("Reading sensor data directly from /dev/ttyS0")
 	log.Println("NOTE: This requires frodobot services to be stopped")
 	if debugMode {
@@ -553,6 +896,16 @@ func main() {
 		}
 	})
 
+	// Calibration tool endpoint
+	http.HandleFunc("/calibration", func(w http.ResponseWriter, r *http.Request) {
+		// Try local path first, then deployed path
+		if _, err := http.Dir(".").Open("calibration.html"); err == nil {
+			http.ServeFile(w, r, "calibration.html")
+		} else {
+			http.ServeFile(w, r, "/data/apps/calibration.html")
+		}
+	})
+
 	// Data endpoint - SDK compatible (register first for priority)
 	http.HandleFunc("/data", handleDataEndpoint)
 
@@ -563,6 +916,16 @@ func main() {
 	http.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintf(w, `{"status":"ok","time":"%s"}`, time.Now().Format(time.RFC3339))
+	})
+
+	// Version endpoint
+	http.HandleFunc("/api/version", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"version":    Version,
+			"build_time": BuildTime,
+			"git_hash":   GitHash,
+		})
 	})
 
 	// Stats endpoint
@@ -579,6 +942,72 @@ func main() {
 			"data_rate_hz":     stats.DataRateHz,
 			"uptime_seconds":   stats.Uptime.Seconds(),
 		})
+	})
+
+	// Calibration data endpoint - read from /data/imu.json
+	http.HandleFunc("/api/calibration", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		// Read the calibration file
+		data, err := os.ReadFile("/data/imu.json")
+		if err != nil {
+			http.Error(w, fmt.Sprintf(`{"error":"Failed to read calibration file: %v"}`, err), http.StatusInternalServerError)
+			return
+		}
+
+		// Serve the raw JSON
+		w.Write(data)
+	})
+
+	// Yaw offset endpoint - GET to retrieve, POST to update
+	http.HandleFunc("/api/yaw-offset", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		switch r.Method {
+		case "GET":
+			// Return current yaw offset
+			yawOffsetMutex.RLock()
+			offset := yawOffset
+			yawOffsetMutex.RUnlock()
+
+			json.NewEncoder(w).Encode(map[string]int{
+				"yaw_offset": offset,
+			})
+
+		case "POST":
+			// Update yaw offset
+			var req struct {
+				YawOffset int `json:"yaw_offset"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, fmt.Sprintf(`{"error":"Invalid request: %v"}`, err), http.StatusBadRequest)
+				return
+			}
+
+			// Validate range
+			if req.YawOffset < -180 || req.YawOffset > 180 {
+				http.Error(w, `{"error":"Yaw offset must be between -180 and 180"}`, http.StatusBadRequest)
+				return
+			}
+
+			// Update and save
+			yawOffsetMutex.Lock()
+			yawOffset = req.YawOffset
+			yawOffsetMutex.Unlock()
+
+			if err := saveYawOffset(req.YawOffset); err != nil {
+				http.Error(w, fmt.Sprintf(`{"error":"Failed to save yaw offset: %v"}`, err), http.StatusInternalServerError)
+				return
+			}
+
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"success":    true,
+				"yaw_offset": req.YawOffset,
+			})
+
+		default:
+			http.Error(w, `{"error":"Method not allowed"}`, http.StatusMethodNotAllowed)
+		}
 	})
 
 	// Root handler - only for home page
@@ -607,6 +1036,7 @@ func main() {
         <p><strong>Method:</strong> %s</p>
     </div>
     <p><a href="/dashboard">Open Dashboard</a></p>
+    <p><a href="/calibration">Open Calibration Tool</a></p>
     <p><a href="/data">View sensor data (JSON)</a></p>
     <p><a href="/api/status">View server status</a></p>
 </body>

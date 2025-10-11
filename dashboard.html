@@ -282,6 +282,12 @@
                 <div class="hz-display"><span id="hzValue">10</span> Hz</div>
             </div>
 
+            <div class="control-group">
+                <label>Yaw Offset (Heading Correction)</label>
+                <input type="range" id="yawOffsetSlider" min="-180" max="180" value="0" step="1">
+                <div class="hz-display"><span id="yawOffsetValue">0</span>°</div>
+            </div>
+
             <div class="stat-card">
                 <div class="stat-label">Orientation (AHRS)</div>
                 <div class="sensor-grid">
@@ -391,14 +397,6 @@
         body.castShadow = true;
         roverGroup.add(body);
 
-        // Front indicator (arrow)
-        const arrowGeometry = new THREE.ConeGeometry(0.2, 0.5, 4);
-        const arrowMaterial = new THREE.MeshStandardMaterial({ color: 0x4ade80 });
-        const arrow = new THREE.Mesh(arrowGeometry, arrowMaterial);
-        arrow.rotation.x = Math.PI / 2;
-        arrow.position.set(0, 0.2, -0.7);
-        roverGroup.add(arrow);
-
         // Wheels (simple cylinders)
         const wheelGeometry = new THREE.CylinderGeometry(0.15, 0.15, 0.1, 16);
         const wheelMaterial = new THREE.MeshStandardMaterial({ color: 0x333333 });
@@ -420,6 +418,17 @@
 
         scene.add(roverGroup);
 
+        // Heading indicator (separate from rover, compass-style)
+        const headingArrow = new THREE.Group();
+        const arrowGeometry = new THREE.ConeGeometry(0.2, 0.6, 4);
+        const arrowMaterial = new THREE.MeshStandardMaterial({ color: 0x4ade80, emissive: 0x2a7a4a });
+        const arrow = new THREE.Mesh(arrowGeometry, arrowMaterial);
+        arrow.rotation.x = Math.PI / 2; // Point in -Z direction
+        arrow.position.set(0, 0, 0);
+        headingArrow.add(arrow);
+        headingArrow.position.y = 0.8; // Hover above rover
+        scene.add(headingArrow);
+
         // Resize handler
         window.addEventListener('resize', () => {
             camera.aspect = canvas.clientWidth / canvas.clientHeight;
@@ -437,6 +446,7 @@
         // WebSocket connection
         let ws = null;
         let currentHz = 10;
+        let yawOffset = 0; // Yaw offset in degrees
         let reconnectTimer = null;
         let isConnecting = false;
 
@@ -538,7 +548,7 @@
 
             // Update 3D orientation using AHRS-derived angles (no drift!)
             if (data.roll !== undefined && data.pitch !== undefined && data.yaw !== undefined) {
-                // Display orientation angles
+                // Display orientation angles (show raw values)
                 document.getElementById('roll').textContent = data.roll.toFixed(1) + '°';
                 document.getElementById('pitch').textContent = data.pitch.toFixed(1) + '°';
                 document.getElementById('yaw').textContent = data.yaw.toFixed(1) + '°';
@@ -548,10 +558,14 @@
                 const pitch = data.pitch * Math.PI / 180;
                 const yaw = data.yaw * Math.PI / 180;
 
-                // Apply orientation (note: Three.js uses ZYX Euler order)
+                // Apply full orientation to rover body (no offset)
                 roverGroup.rotation.x = pitch;
                 roverGroup.rotation.y = yaw;
                 roverGroup.rotation.z = roll;
+
+                // Apply corrected heading to compass arrow (yaw + offset, stays level)
+                const correctedYaw = data.yaw + yawOffset;
+                headingArrow.rotation.y = correctedYaw * Math.PI / 180;
             }
 
             // RPMs
@@ -592,6 +606,49 @@
 
             // Connect with new rate
             setTimeout(connect, 100);
+        });
+
+        // Yaw offset slider control
+        const yawOffsetSlider = document.getElementById('yawOffsetSlider');
+        const yawOffsetValueSpan = document.getElementById('yawOffsetValue');
+
+        // Load yaw offset from server on startup
+        fetch('/api/yaw-offset')
+            .then(response => response.json())
+            .then(data => {
+                yawOffset = data.yaw_offset;
+                yawOffsetSlider.value = yawOffset;
+                yawOffsetValueSpan.textContent = yawOffset;
+                console.log('Loaded yaw offset:', yawOffset);
+            })
+            .catch(error => {
+                console.error('Failed to load yaw offset:', error);
+            });
+
+        yawOffsetSlider.addEventListener('input', (e) => {
+            yawOffset = parseInt(e.target.value);
+            yawOffsetValueSpan.textContent = yawOffset;
+        });
+
+        // Save yaw offset when slider is released
+        yawOffsetSlider.addEventListener('change', (e) => {
+            const newOffset = parseInt(e.target.value);
+            fetch('/api/yaw-offset', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ yaw_offset: newOffset })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    console.log('Yaw offset saved:', data.yaw_offset);
+                } else {
+                    console.error('Failed to save yaw offset:', data.error);
+                }
+            })
+            .catch(error => {
+                console.error('Error saving yaw offset:', error);
+            });
         });
 
         // Start connection
