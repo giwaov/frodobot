@@ -1,19 +1,37 @@
-import { Scene3D } from './scene3d';
+import { ViewManager } from './views/ViewManager';
+import { ThreeView } from './views/ThreeView';
+import { MapView } from './views/MapView';
 import { WebSocketConnection } from './websocket';
 import { DashboardUI } from './ui';
 import type { SensorData, RTKStatus, YawOffsetResponse } from './types';
 import './styles.css';
 
 class Dashboard {
-  private scene3d: Scene3D;
+  private viewManager: ViewManager;
+  private threeView: ThreeView;
   private wsConnection: WebSocketConnection;
   private ui: DashboardUI;
   private yawOffset = 0;
 
   constructor() {
-    // Initialize 3D scene
+    // Initialize view manager
+    this.viewManager = new ViewManager();
+
+    // Initialize 3D view
     const canvas = document.getElementById('canvas3d') as HTMLCanvasElement;
-    this.scene3d = new Scene3D(canvas);
+    this.threeView = new ThreeView(canvas);
+    this.viewManager.registerView('3d', this.threeView);
+
+    // Initialize map view
+    const mapContainer = document.getElementById('mapView') as HTMLElement;
+    const mapView = new MapView(mapContainer);
+    this.viewManager.registerView('map', mapView);
+
+    // Set default view
+    this.viewManager.switchToView('3d');
+
+    // Setup view tab switching
+    this.setupViewTabs();
 
     // Initialize UI
     this.ui = new DashboardUI();
@@ -39,23 +57,29 @@ class Dashboard {
     setInterval(() => this.updateRTKStatus(), 5000);
   }
 
+  private setupViewTabs(): void {
+    const tabs = document.querySelectorAll('.view-tab');
+    tabs.forEach((tab) => {
+      tab.addEventListener('click', () => {
+        const viewId = tab.getAttribute('data-view');
+        if (viewId) {
+          // Update active tab
+          tabs.forEach((t) => t.classList.remove('active'));
+          tab.classList.add('active');
+
+          // Switch view
+          this.viewManager.switchToView(viewId);
+        }
+      });
+    });
+  }
+
   private handleSensorData(data: SensorData): void {
     // Update UI
     this.ui.updateSensorData(data);
 
-    // Update 3D scene
-    if (
-      data.roll !== undefined &&
-      data.pitch !== undefined &&
-      data.yaw !== undefined
-    ) {
-      this.scene3d.updateOrientation(
-        data.roll,
-        data.pitch,
-        data.yaw,
-        this.yawOffset
-      );
-    }
+    // Update active view with new data
+    this.viewManager.updateData(data);
   }
 
   private setupControls(): void {
@@ -85,6 +109,9 @@ class Dashboard {
         const target = e.target as HTMLInputElement;
         this.yawOffset = parseInt(target.value);
         yawOffsetValueSpan.textContent = this.yawOffset.toString();
+
+        // Update ThreeView with new yaw offset
+        this.threeView.setYawOffset(this.yawOffset);
       });
 
       yawOffsetSlider.addEventListener('change', (e) => {
@@ -110,6 +137,9 @@ class Dashboard {
       if (yawOffsetValueSpan) {
         yawOffsetValueSpan.textContent = this.yawOffset.toString();
       }
+
+      // Set initial yaw offset in ThreeView
+      this.threeView.setYawOffset(this.yawOffset);
 
       console.log('Loaded yaw offset:', this.yawOffset);
     } catch (error) {
