@@ -1,6 +1,6 @@
 # Frodobot Web Server
 
-A high-performance web server for the Earth Rover Mini robot that provides real-time sensor data streaming via WebSocket and HTTP APIs.
+A high-performance web server for the Earth Rover Mini robot that provides real-time sensor data streaming via WebSocket and HTTP APIs, with RTK GPS support for centimeter-level positioning accuracy.
 
 ## Features
 
@@ -8,8 +8,14 @@ A high-performance web server for the Earth Rover Mini robot that provides real-
 - **API Proxy Mode**: Proxies requests to frodobot.bin API
 - **Real-time WebSocket Streaming**: Stream sensor data at up to 50Hz
 - **AHRS Filtering**: Madgwick filter for drift-free orientation tracking
+- **RTK GPS Support**: Centimeter-level positioning via NTRIP correction data
+- **NTRIP Client**: Automatic connection to RTK correction services (GeodNet, RTK2Go, Emlid, custom)
+- **Base Station Tracking**: Real-time base station position and distance monitoring
+- **RTCM3 Injection**: Automatic RTCM correction data injection into GPS module
 - **CRC16 Validation**: Ensures data integrity with hardware checksums
-- **GPS Integration**: Reads GPS data from /dev/ttyS2
+- **GPS Integration**: Reads GPS data from /dev/ttyS2 with NMEA and UBX protocol support
+- **Modern TypeScript Client**: Vite-based web application with 3D visualization
+- **Calibration Tools**: Web-based magnetometer and IMU calibration
 - **Debug Mode**: Real-time console output for troubleshooting
 
 ## Architecture
@@ -18,12 +24,15 @@ A high-performance web server for the Earth Rover Mini robot that provides real-
 ```
 STM32 → /dev/ttyS0 (UCP Protocol) → Go Webserver → WebSocket/HTTP → Dashboard
          └─ GPS /dev/ttyS2 ──────────┘
+                   ↑
+              NTRIP Caster (GeodNet/RTK2Go) → RTCM Corrections
 ```
 
 **Advantages:**
 - Higher data rate (up to 50Hz vs 10Hz API limit)
 - Lower latency
 - AHRS filtering for accurate orientation
+- RTK GPS support for centimeter-level positioning
 - No dependency on frodobot.bin
 
 **Requirements:**
@@ -42,39 +51,158 @@ frodobot.bin API → Go Webserver → WebSocket/HTTP → Dashboard
 
 ### 1. Build
 ```bash
-make
+make build              # Build Go webserver for ARM
+make build-dashboard    # Build TypeScript client
 ```
 
 ### 2. Deploy
 ```bash
-adb push webserver-arm /data/apps/webserver-arm
-adb shell "chmod +x /data/apps/webserver-arm"
+make deploy    # Deploys server binary and all web pages
 ```
 
 ### 3. Run
+```bash
+make update    # Build, deploy, and restart server
+```
 
-**Direct Mode (recommended):**
+**Or manually:**
 ```bash
 # Stop frodobot to free up serial port
 adb shell "killall frodobot.sh frodobot.bin"
 
 # Run webserver
-adb shell "cd /data/apps && ./webserver-arm --direct"
+adb shell "cd /data/apps && ./webserver --direct"
 ```
 
-**Direct Mode with Debug Output:**
-```bash
-adb shell "cd /data/apps && ./webserver-arm --direct --debug"
+## RTK GPS Configuration
+
+The webserver includes an NTRIP client for receiving RTK correction data, enabling centimeter-level GPS accuracy.
+
+### Supported Services
+
+**GeodNet** (Recommended)
+- Requires paid subscription ($50-100/year)
+- Automatic base station selection
+- Global coverage
+- Configuration:
+  ```json
+  {
+    "enabled": true,
+    "service": "geodnet",
+    "host": "rtk.geodnet.com",
+    "port": 2101,
+    "mountpoint": "AUTO",
+    "username": "your_email",
+    "password": "your_password",
+    "gga_interval_seconds": 10,
+    "reconnect_interval_seconds": 30
+  }
+  ```
+
+**RTK2Go** (Free)
+- Free public service
+- Requires mountpoint selection (find nearest base station)
+- Variable coverage depending on base station availability
+- Configuration:
+  ```json
+  {
+    "enabled": true,
+    "service": "rtk2go",
+    "host": "rtk2go.com",
+    "port": 2101,
+    "mountpoint": "YOUR_MOUNTPOINT",
+    "username": "your_email",
+    "password": "none",
+    "gga_interval_seconds": 10,
+    "reconnect_interval_seconds": 30
+  }
+  ```
+
+**Emlid Caster**
+- Free tier available (limited hours/month)
+- Good for testing
+- Requires registration
+
+### RTK Configuration Files
+
+**Configuration File**: `/data/rtk_config.json`
+
+Example configuration:
+```json
+{
+  "enabled": true,
+  "service": "geodnet",
+  "host": "rtk.geodnet.com",
+  "port": 2101,
+  "mountpoint": "AUTO",
+  "username": "user@example.com",
+  "password": "your_password",
+  "gga_interval_seconds": 10,
+  "reconnect_interval_seconds": 30
+}
 ```
 
-**API Mode:**
+### How RTK Works
+
+1. **NTRIP Connection**: Server connects to NTRIP caster on startup
+2. **GGA Position Updates**: Server sends rover position (GGA NMEA sentence) to caster every 10 seconds
+3. **RTCM Corrections**: Caster sends RTCM3 correction data based on nearest base station
+4. **GPS Injection**: Server injects RTCM data into GPS module via /dev/ttyS2
+5. **RTK Fix**: GPS processes corrections and achieves RTK Float (±10cm) or RTK Fixed (±2cm) accuracy
+6. **Base Station Tracking**: Server parses RTCM messages 1005/1006 to extract base station position and calculate distance
+
+### GPS Fix Quality Levels
+
+| Fix Quality | Accuracy | Description |
+|------------|----------|-------------|
+| 0 | N/A | Invalid/No fix |
+| 1 | ±5-10m | Standard GPS |
+| 2 | ±1-3m | DGPS (Differential) |
+| 4 | ±2cm | RTK Fixed (best) |
+| 5 | ±10-50cm | RTK Float |
+
+### Monitoring RTK Status
+
+Check RTK status via API:
 ```bash
-adb shell "cd /data/apps && ./webserver-arm"
+curl http://192.168.4.1:3000/api/rtk-status
+```
+
+Response:
+```json
+{
+  "connected": true,
+  "enabled": true,
+  "host": "rtk.geodnet.com",
+  "port": 2101,
+  "mountpoint": "AUTO",
+  "bytes_received": 1234567,
+  "rtcm_message_rate": 3.2,
+  "base_station_lat": 37.7749,
+  "base_station_lon": -122.4194,
+  "base_station_alt": 52.3,
+  "base_station_dist": 12.4,
+  "base_station_id": "1234",
+  "base_station_found": true,
+  "last_connected": "2025-10-11T12:34:56Z",
+  "last_error": ""
+}
 ```
 
 ## API Endpoints
 
-### HTTP Endpoints
+### Web Pages
+
+#### `GET /`
+Landing page with system information and navigation links.
+
+#### `GET /dashboard`
+Main dashboard with real-time 3D visualization, RTK GPS status, and telemetry data.
+
+#### `GET /calibration`
+Sensor calibration tool for magnetometer and IMU calibration.
+
+### Sensor Data
 
 #### `GET /data`
 Returns current sensor data in JSON format (SDK-compatible).
@@ -90,9 +218,19 @@ Returns current sensor data in JSON format (SDK-compatible).
   "yaw": 45.6,
   "lamp": 0,
   "speed": 0.0,
-  "gps_signal": 0.0,
-  "latitude": 0.0,
-  "longitude": 0.0,
+  "gps_signal": 85.5,
+  "avg_snr": 42.3,
+  "snr_values": [
+    {"sat_id": 1, "snr": 45.2},
+    {"sat_id": 2, "snr": 38.7}
+  ],
+  "latitude": 37.7749,
+  "longitude": -122.4194,
+  "altitude": 52.3,
+  "satellites": 12,
+  "fix_quality": 4,
+  "hdop": 0.7,
+  "hpe": 0.021,
   "vibration": 0.0,
   "timestamp": 1728123456.789,
   "accels": [[0.01, 0.03, 1.04, 1728123456]],
@@ -102,6 +240,53 @@ Returns current sensor data in JSON format (SDK-compatible).
 }
 ```
 
+**Fields:**
+- `gps_signal`: GPS signal strength 0-100% (based on average SNR)
+- `avg_snr`: Average signal-to-noise ratio in dBHz
+- `snr_values`: Individual satellite SNR values
+- `fix_quality`: 0=Invalid, 1=GPS, 2=DGPS, 4=RTK Fixed, 5=RTK Float
+- `hdop`: Horizontal Dilution of Precision
+- `hpe`: Horizontal Position Error in meters (estimated accuracy)
+
+#### `WS /ws?hz=10`
+Real-time sensor data streaming via WebSocket.
+
+**Parameters:**
+- `hz` (optional): Update rate (0.1-100 Hz, default: 10)
+
+**Message Format:** Same as `/data` endpoint
+
+**Commands (Client → Server):**
+```json
+{"type": "motor", "data": {"speed": 50, "angular": 0}}
+{"type": "keepalive"}
+{"type": "imu_start"}
+{"type": "imu_end"}
+{"type": "mag_start"}
+{"type": "mag_end"}
+{"type": "imu_write", "data": {"accBiasX": 0, "accBiasY": 0, "accBiasZ": 0, "gyroBiasX": 0, "gyroBiasY": 0, "gyroBiasZ": 0}}
+{"type": "mag_write", "data": {"magBiasX": 0, "magBiasY": 0, "magBiasZ": 0}}
+{"type": "imu_read"}
+```
+
+**Example:**
+```javascript
+const ws = new WebSocket('ws://192.168.4.1:3000/ws?hz=25');
+
+ws.onmessage = (event) => {
+  const data = JSON.parse(event.data);
+  console.log('RTK Fix:', data.fix_quality, 'Accuracy:', data.hpe, 'm');
+};
+
+// Send motor command
+ws.send(JSON.stringify({
+  type: "motor",
+  data: {speed: 50, angular: 0}
+}));
+```
+
+### Server Status
+
 #### `GET /api/status`
 Server health check.
 
@@ -109,13 +294,24 @@ Server health check.
 ```json
 {
   "status": "ok",
-  "mode": "direct",
   "time": "2025-10-11T05:18:31Z"
 }
 ```
 
+#### `GET /api/version`
+Server version information.
+
+**Response:**
+```json
+{
+  "version": "1.0.0",
+  "build_time": "2025-10-11_12:34:56_UTC",
+  "git_hash": "7872491"
+}
+```
+
 #### `GET /api/stats`
-Performance statistics (direct mode only).
+Performance statistics.
 
 **Response:**
 ```json
@@ -127,25 +323,245 @@ Performance statistics (direct mode only).
 }
 ```
 
-#### `GET /dashboard`
-Serves the web dashboard UI.
+### RTK Configuration
 
-### WebSocket Endpoint
+#### `GET /api/rtk-config`
+Retrieve current RTK configuration.
 
-#### `WS /ws?hz=10`
-Real-time sensor data streaming.
+**Response:**
+```json
+{
+  "enabled": true,
+  "service": "geodnet",
+  "host": "rtk.geodnet.com",
+  "port": 2101,
+  "mountpoint": "AUTO",
+  "username": "user@example.com",
+  "password": "********",
+  "gga_interval_seconds": 10,
+  "reconnect_interval_seconds": 30
+}
+```
 
-**Parameters:**
-- `hz` (optional): Update rate (0.1-100 Hz, default: 10)
+#### `POST /api/rtk-config`
+Update RTK configuration.
 
-**Example:**
-```javascript
-const ws = new WebSocket('ws://192.168.4.1:3000/ws?hz=25');
+**Request Body:**
+```json
+{
+  "enabled": true,
+  "service": "geodnet",
+  "host": "rtk.geodnet.com",
+  "port": 2101,
+  "mountpoint": "AUTO",
+  "username": "your_email",
+  "password": "your_password",
+  "gga_interval_seconds": 10,
+  "reconnect_interval_seconds": 30
+}
+```
 
-ws.onmessage = (event) => {
-  const data = JSON.parse(event.data);
-  console.log('Orientation:', data.roll, data.pitch, data.yaw);
-};
+**Response:**
+```json
+{
+  "success": true,
+  "config": {...}
+}
+```
+
+#### `GET /api/rtk-status`
+Get current NTRIP connection status.
+
+See "Monitoring RTK Status" section above for response format.
+
+#### `GET /api/rtk-presets`
+Get list of predefined RTK service configurations.
+
+**Response:**
+```json
+[
+  {
+    "name": "GeodNet",
+    "notes": "Requires subscription - automatic base station selection",
+    "config": {...}
+  },
+  {
+    "name": "RTK2Go",
+    "notes": "Free - requires registration and mountpoint selection",
+    "config": {...}
+  }
+]
+```
+
+### Calibration
+
+#### `GET /api/calibration`
+Retrieve IMU calibration data from `/data/imu.json`.
+
+**Response:**
+```json
+{
+  "acc_bias": [0, 0, 0],
+  "gyro_bias": [0, 0, 0],
+  "mag_bias": [0, 0, 0],
+  "mag_scale": [1, 1, 1]
+}
+```
+
+### Settings
+
+#### `GET /api/yaw-offset`
+Get yaw offset for heading correction.
+
+**Response:**
+```json
+{
+  "yaw_offset": 0
+}
+```
+
+#### `POST /api/yaw-offset`
+Update yaw offset (-180 to 180 degrees).
+
+**Request:**
+```json
+{
+  "yaw_offset": 15
+}
+```
+
+**Response:**
+```json
+{
+  "success": true,
+  "yaw_offset": 15
+}
+```
+
+## Build System
+
+The project uses a dual build system: Go for the server and Vite/TypeScript for the web client.
+
+### Server Build (Go)
+
+**Files:**
+- `webserver.go` - Main server, HTTP/WebSocket handlers
+- `ucp.go` - UCP protocol implementation
+- `ahrs.go` - Madgwick AHRS filter
+- `gps.go` - GPS reader for /dev/ttyS2
+- `ntrip.go` - NTRIP client for RTK corrections
+- `rtk_config.go` - RTK configuration management
+- `calibration.go` - Sensor calibration handlers
+- `hardware.go` - Hardware interface
+- `websocket.go` - WebSocket connection management
+- `config.go` - Server configuration
+
+**Build Commands:**
+```bash
+make build              # Cross-compile for ARM v7
+make test-local         # Build and run locally (Mac/x86)
+```
+
+**Build Configuration:**
+```makefile
+GOOS=linux GOARCH=arm GOARM=7 go build \
+  -ldflags "-X 'main.Version=1.0.0' -X 'main.BuildTime=$(date)' -X 'main.GitHash=$(git rev-parse --short HEAD)'" \
+  -o webserver-arm \
+  webserver.go hardware.go calibration.go config.go websocket.go rtk_config.go ntrip.go ucp.go gps.go ahrs.go
+```
+
+### Client Build (TypeScript + Vite)
+
+The web client is built with TypeScript and Vite, producing three single-file HTML pages with inlined CSS and JavaScript.
+
+**Directory Structure:**
+```
+client/
+├── src/
+│   ├── dashboard.ts         # Dashboard entry point
+│   ├── calibration.ts       # Calibration tool entry point
+│   ├── index.ts             # Landing page entry point
+│   ├── types.ts             # TypeScript interfaces for sensor data
+│   ├── scene3d.ts           # Three.js 3D scene management
+│   ├── websocket.ts         # WebSocket connection handler
+│   ├── ui.ts                # Dashboard UI updates
+│   ├── styles/
+│   │   ├── styles.css       # Dashboard styles
+│   │   ├── calibration.css  # Calibration tool styles
+│   │   └── landing.css      # Landing page styles
+│   └── vite-env.d.ts        # TypeScript environment declarations
+├── index.html               # Landing page template
+├── dashboard.html           # Dashboard template
+├── calibration.html         # Calibration template
+├── package.json             # Dependencies and build scripts
+├── tsconfig.json            # TypeScript configuration
+├── vite.config.index.ts     # Vite config for index page
+├── vite.config.dashboard.ts # Vite config for dashboard
+├── vite.config.calibration.ts # Vite config for calibration
+└── README.md                # Client documentation
+```
+
+**Build Commands:**
+```bash
+cd client
+yarn install                # Install dependencies
+yarn dev                    # Start dev server with hot reload
+yarn build                  # Build all pages for production
+
+# Or from project root:
+make build-dashboard        # Build client (all pages)
+```
+
+**Build Process:**
+
+1. **TypeScript Compilation**: Type-checks all TypeScript files
+2. **Separate Builds**: Each page is built independently with its own Vite config
+3. **Bundle Optimization**: Vite optimizes and minifies JavaScript/CSS
+4. **Single File Output**: `vite-plugin-singlefile` inlines all assets into HTML
+
+**Output Files** (in project root):
+- `index.html` - 4.3 KB (landing page)
+- `dashboard.html` - 490 KB (includes Three.js)
+- `calibration.html` - 17 KB (calibration tool)
+
+**Technologies:**
+- **TypeScript** - Type-safe JavaScript
+- **Vite** - Fast build tool and dev server
+- **Three.js** - 3D graphics for rover visualization
+- **vite-plugin-singlefile** - Bundles everything into single HTML files
+
+**Why Separate Configs?**
+
+The `vite-plugin-singlefile` plugin sets `inlineDynamicImports: true`, which is incompatible with Vite's multiple input feature. To work around this, we use separate Vite config files for each page and build them sequentially.
+
+### Deployment
+
+**Full Deployment:**
+```bash
+make update    # Build server + client, deploy, and restart
+```
+
+**Deploy Specific Components:**
+```bash
+make build              # Build server only
+make build-dashboard    # Build client only
+make deploy             # Deploy server + client (no rebuild)
+make restart            # Restart server on device
+```
+
+**Manual Deployment:**
+```bash
+# Deploy server binary
+adb push webserver-arm /data/apps/webserver
+adb shell "chmod +x /data/apps/webserver"
+
+# Deploy web pages
+adb push index.html /data/apps/index.html
+adb push dashboard.html /data/apps/dashboard.html
+adb push calibration.html /data/apps/calibration.html
+
+# Restart server
+adb shell "/data/apps/webserver-ctl.sh restart"
 ```
 
 ## UCP Protocol Details
@@ -209,62 +625,85 @@ value_uT = raw_value * 0.15
 voltage_V = raw_value * 0.3
 ```
 
-## ADB Commands Reference
+## Makefile Commands
 
-### Deployment
 ```bash
-# Build and deploy
-make && adb push webserver-arm /data/apps/webserver-arm
+# Building
+make build              # Build ARM binary
+make build-dashboard    # Build client (TypeScript → HTML)
 
-# Make executable
-adb shell "chmod +x /data/apps/webserver-arm"
+# Deployment
+make deploy             # Build and deploy to device
+make update             # Build, deploy, and restart (recommended)
+make start              # Deploy and start server
+
+# Server Control
+make restart            # Restart server on device
+make stop               # Stop server on device
+make status             # Check if server is running
+
+# Monitoring
+make logs               # View server logs (snapshot)
+make tail               # Follow server logs in real-time
+
+# Cleanup
+make clean              # Remove local build files
+
+# Development
+make test-local         # Run server locally on Mac
+
+# Help
+make help               # Show all commands
 ```
 
-### Process Management
+**Environment Variables:**
+- `DEVICE_IP` - Device IP address (default: 10.227.1.117)
+
+**Examples:**
 ```bash
-# Stop frodobot (for direct mode)
-adb shell "killall frodobot.sh frodobot.bin"
-
-# Check running processes
-adb shell "ps | grep -E 'frodobot|webserver'"
-
-# Kill webserver
-adb shell "killall webserver-arm"
-```
-
-### Serial Port Debugging
-```bash
-# Monitor raw serial data
-adb shell "hexdump -C /dev/ttyS0 | head -50"
-
-# Check serial port availability
-adb shell "ls -l /dev/ttyS*"
-```
-
-### Log Viewing
-```bash
-# Run with output
-adb shell "cd /data/apps && ./webserver-arm --direct --debug"
-
-# Run in background and view logs
-adb shell "cd /data/apps && ./webserver-arm --direct > /tmp/webserver.log 2>&1 &"
-adb shell "tail -f /tmp/webserver.log"
-```
-
-### Network
-```bash
-# Check server is listening
-adb shell "netstat -tuln | grep 3000"
-
-# Test from device
-adb shell "curl http://localhost:3000/api/status"
-
-# Port forwarding (access from host)
-adb forward tcp:3000 tcp:3000
-# Then open: http://localhost:3000/dashboard
+make update                         # Use default IP
+make deploy DEVICE_IP=192.168.4.1   # Override IP
 ```
 
 ## Troubleshooting
+
+### RTK Not Working
+
+**Symptoms:**
+- GPS stays at fix quality 1 (standard GPS)
+- No RTK Float or Fixed status
+- Base station distance shows 0 or incorrect value
+
+**Solutions:**
+
+1. **Check NTRIP connection:**
+   ```bash
+   curl http://192.168.4.1:3000/api/rtk-status
+   ```
+   - Verify `connected: true`
+   - Check `last_error` field for issues
+
+2. **Verify credentials:**
+   - Check username/password in `/data/rtk_config.json`
+   - Test credentials on service website
+
+3. **Check GPS position:**
+   - Ensure GPS has valid position (fix_quality > 0)
+   - NTRIP requires valid position to select base station
+
+4. **Monitor RTCM injection:**
+   - Check logs: `make tail`
+   - Should see "NTRIP: Received and injected X RTCM messages"
+   - Typical rate: 1-5 messages/second
+
+5. **Base station distance:**
+   - RTK works best within 10-20 km of base station
+   - Check `base_station_dist` in status
+   - Use service with nearer base stations if > 30 km
+
+6. **GPS module configuration:**
+   - Some GPS modules need RTK mode enabled
+   - Check if GPS firmware supports RTK
 
 ### Data Stops When Rover Moves
 **Cause:** frodobot.bin is running and competing for /dev/ttyS0
@@ -306,7 +745,6 @@ adb shell "hexdump -C /dev/ttyS0 | head -20"
 
 **Check current rate:**
 ```bash
-# View stats endpoint
 curl http://192.168.4.1:3000/api/stats
 ```
 
@@ -318,24 +756,51 @@ curl http://192.168.4.1:3000/api/stats
 adb shell "killall frodobot.sh frodobot.bin"
 ```
 
+### GPS Not Receiving Data
+**Symptoms:**
+- Latitude/longitude always 0
+- No satellites
+- fix_quality = 0
+
+**Solutions:**
+
+1. **Check GPS serial port:**
+   ```bash
+   adb shell "cat /dev/ttyS2"
+   # Should see NMEA sentences like $GNGGA,...
+   ```
+
+2. **Verify antenna connection:**
+   - Check GPS antenna is connected
+   - Move to clear view of sky
+
+3. **Check GPS power:**
+   - Ensure GPS module has power
+   - Check for GPS LED indicator
+
 ## Development
 
 ### Project Structure
 ```
 frodo/
-├── webserver.go      # Main server, HTTP/WebSocket handlers
-├── ucp.go           # UCP protocol implementation
-├── ahrs.go          # Madgwick AHRS filter
-├── gps.go           # GPS reader for /dev/ttyS2
-├── dashboard.html   # Web dashboard UI
-├── Makefile         # Build configuration
-└── README.md        # This file
-```
-
-### Build Configuration
-The `Makefile` cross-compiles for ARM v7:
-```makefile
-GOOS=linux GOARCH=arm GOARM=7 go build -o webserver-arm
+├── webserver.go          # Main server, HTTP/WebSocket handlers
+├── ucp.go               # UCP protocol implementation
+├── ahrs.go              # Madgwick AHRS filter
+├── gps.go               # GPS reader for /dev/ttyS2
+├── ntrip.go             # NTRIP client for RTK corrections
+├── rtk_config.go        # RTK configuration management
+├── calibration.go       # Sensor calibration handlers
+├── hardware.go          # Hardware interface
+├── websocket.go         # WebSocket connection management
+├── config.go            # Server configuration
+├── client/              # TypeScript web application
+│   ├── src/            # TypeScript source files
+│   ├── index.html      # Landing page
+│   ├── dashboard.html  # Dashboard
+│   ├── calibration.html # Calibration tool
+│   └── package.json    # Client dependencies
+├── Makefile            # Build configuration
+└── README.md           # This file
 ```
 
 ### Adding New Features
@@ -352,11 +817,21 @@ func WriteNewCommand(port io.Writer, data []byte) error {
 **2. Add new HTTP endpoint:**
 ```go
 http.HandleFunc("/api/new", func(w http.ResponseWriter, r *http.Request) {
+    w.Header().Set("Content-Type", "application/json")
     // Handler implementation
 })
 ```
 
-**3. Modify sensor scaling:**
+**3. Add new WebSocket command:**
+Update command handling in `handleWebSocket()`:
+```go
+case "new_command":
+    var cmd NewCommand
+    json.Unmarshal(command.Data, &cmd)
+    // Handle command
+```
+
+**4. Modify sensor scaling:**
 Update conversion functions in `ucp.go`:
 ```go
 func (t *UCPTelemetry) GetAccelG() (x, y, z float64) {
@@ -370,7 +845,12 @@ Enable detailed logging with `--debug` flag:
 - Prints sensor values every packet
 - Shows UCP protocol errors
 - Logs packet parsing details
-- Reports loop iterations
+- Reports NTRIP connection status
+- Shows RTCM message parsing
+
+```bash
+adb shell "cd /data/apps && ./webserver --direct --debug"
+```
 
 ## References
 
@@ -378,6 +858,10 @@ Enable detailed logging with `--debug` flag:
 - **C Implementation:** `earth-rover-mini/Software/STM32/applications/ucp.h`
 - **Linux Examples:** `earth-rover-mini/Software/Linux/src/Examples/move.cpp`
 - **Madgwick Filter:** https://x-io.co.uk/open-source-imu-and-ahrs-algorithms/
+- **NTRIP Protocol:** https://www.use-snip.com/kb/knowledge-base/ntrip-rev1-versus-rev2/
+- **RTCM3 Standard:** https://rtcm.myshopify.com/collections/differential-global-navigation-satellite-dgnss-standards
+- **Vite Documentation:** https://vitejs.dev/
+- **Three.js Documentation:** https://threejs.org/
 
 ## License
 
@@ -387,6 +871,8 @@ Part of the Earth Rover Mini project by Frodobots.ai
 
 For issues or questions:
 1. Check this README troubleshooting section
-2. Enable debug mode: `./webserver-arm --direct --debug`
+2. Enable debug mode: `./webserver --direct --debug`
 3. Monitor raw serial: `adb shell "hexdump -C /dev/ttyS0"`
 4. Check stats: `curl http://192.168.4.1:3000/api/stats`
+5. Check RTK status: `curl http://192.168.4.1:3000/api/rtk-status`
+6. View logs: `make tail`
