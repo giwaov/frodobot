@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sensor Calibration Tool</title>
+</head>
+<body>
+    <h1 class="cal-title">⚙️ SENSOR CALIBRATION TOOL ⚙️</h1>
+
+    <div class="cal-panel">
+        <h3>Connection Status</h3>
+        <div id="connection-status" class="cal-status disconnected">Disconnected</div>
+        <input type="text" id="ws-url" value="ws://10.227.1.117:3000/ws?hz=25" class="cal-input">
+        <button onclick="window.calibrationApp.connect()" class="cal-btn">Connect</button>
+        <button onclick="window.calibrationApp.disconnect()" class="cal-btn">Disconnect</button>
+    </div>
+
+    <!-- Tab Navigation -->
+    <div class="cal-tabs">
+        <div class="cal-tab active" onclick="window.calibrationApp.switchTab('mag')">🧭 MAGNETOMETER</div>
+        <div class="cal-tab" onclick="window.calibrationApp.switchTab('imu')">📐 IMU</div>
+    </div>
+
+    <!-- MAGNETOMETER TAB -->
+    <div id="mag-tab" class="cal-tab-content active">
+        <div class="cal-panel">
+            <h3>Magnetometer Calibration</h3>
+            <div class="cal-instructions">
+                <p><strong>Magnetometer calibration corrects compass heading errors.</strong></p>
+                <ol>
+                    <li>Click "Start Calibration"</li>
+                    <li>Slowly rotate the robot in all directions (360° on flat ground, tilted forward/backward, left/right)</li>
+                    <li>Collect at least 200 samples</li>
+                    <li>Watch the 3D plot form a sphere</li>
+                    <li>Click "Calculate & Apply" when done</li>
+                </ol>
+                <p class="cal-warning">⚠️ Keep away from magnetic objects during calibration!</p>
+            </div>
+        </div>
+
+        <div class="cal-panel">
+            <button id="mag-start-btn" onclick="window.calibrationApp.startMagCalibration()" disabled class="cal-btn">Start Calibration</button>
+            <button id="mag-stop-btn" onclick="window.calibrationApp.stopMagCalibration()" disabled class="cal-btn">Stop & Calculate</button>
+            <button id="mag-apply-btn" onclick="window.calibrationApp.applyMagCalibration()" disabled class="cal-btn">Apply to Robot</button>
+            <button onclick="window.calibrationApp.clearMagSamples()" class="cal-btn">Clear Samples</button>
+        </div>
+
+        <div class="cal-panel">
+            <div class="cal-stats">
+                <div class="cal-stat-box">
+                    <div class="cal-stat-value" id="mag-sample-count">0</div>
+                    <div class="cal-stat-label">SAMPLES</div>
+                </div>
+                <div class="cal-stat-box">
+                    <div class="cal-stat-value" id="mag-sphere-quality">-</div>
+                    <div class="cal-stat-label">QUALITY</div>
+                </div>
+                <div class="cal-stat-box">
+                    <div class="cal-stat-value" id="current-heading">-°</div>
+                    <div class="cal-stat-label">HEADING</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="cal-panel">
+            <canvas id="mag-canvas" width="800" height="600"></canvas>
+        </div>
+
+        <div class="cal-panel">
+            <div id="mag-results">No calibration data yet.</div>
+        </div>
+    </div>
+
+    <!-- IMU TAB -->
+    <div id="imu-tab" class="cal-tab-content">
+        <div class="cal-panel">
+            <h3>IMU Calibration</h3>
+            <div class="cal-instructions">
+                <p><strong>IMU calibration corrects accelerometer and gyroscope bias offsets.</strong></p>
+                <ol>
+                    <li class="cal-warning">⚠️ Place robot on a FLAT, LEVEL surface</li>
+                    <li class="cal-warning">⚠️ Robot must be COMPLETELY STILL</li>
+                    <li>Click "Start IMU Calibration"</li>
+                    <li>Wait ~10 seconds</li>
+                    <li>Click "Stop IMU Calibration"</li>
+                </ol>
+            </div>
+        </div>
+
+        <div class="cal-panel">
+            <button id="imu-start-btn" onclick="window.calibrationApp.startIMUCalibration()" disabled class="cal-btn">Start IMU Calibration</button>
+            <button id="imu-stop-btn" onclick="window.calibrationApp.stopIMUCalibration()" disabled class="cal-btn">Stop IMU Calibration</button>
+        </div>
+
+        <div class="cal-panel">
+            <h3>Current Sensor Readings</h3>
+            <div class="cal-sensor-grid">
+                <div class="cal-sensor-value">
+                    <div>ACC X</div>
+                    <div id="imu-acc-x">-</div>
+                </div>
+                <div class="cal-sensor-value">
+                    <div>ACC Y</div>
+                    <div id="imu-acc-y">-</div>
+                </div>
+                <div class="cal-sensor-value">
+                    <div>ACC Z</div>
+                    <div id="imu-acc-z">-</div>
+                </div>
+                <div class="cal-sensor-value">
+                    <div>GYRO X</div>
+                    <div id="imu-gyro-x">-</div>
+                </div>
+                <div class="cal-sensor-value">
+                    <div>GYRO Y</div>
+                    <div id="imu-gyro-y">-</div>
+                </div>
+                <div class="cal-sensor-value">
+                    <div>GYRO Z</div>
+                    <div id="imu-gyro-z">-</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="cal-panel">
+            <div id="imu-results">No calibration data yet.</div>
+        </div>
+    </div>
+
+    <div class="cal-panel">
+        <h3>Event Log</h3>
+        <div id="log" class="cal-log"></div>
+        <button onclick="window.calibrationApp.clearLog()" class="cal-btn">Clear Log</button>
+    </div>
+
+    <script type="module" src="/src/calibration.ts"></script>
+</body>
+</html>

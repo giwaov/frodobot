@@ -1,0 +1,74 @@
+export interface SatelliteSNR {
+  prn: number;
+  snr: number;
+  elevation: number;
+  azimuth: number;
+}
+
+export interface SensorData {
+  battery: number;
+  signal_level: number;
+  orientation: number;
+  roll: number;
+  pitch: number;
+  yaw: number;
+  lamp: number;
+  speed: number;
+  gps_signal: number;
+  avg_snr: number;
+  snr_values: SatelliteSNR[];
+  latitude: number;
+  longitude: number;
+  altitude: number;
+  satellites: number;
+  fix_quality: number;
+  hdop: number;
+  hpe: number;
+  vibration: number;
+  timestamp: number;
+  accels: number[][];
+  gyros: number[][];
+  mags: number[][];
+  rpms: number[][];
+}
+
+export interface RTKStatus {
+  connected: boolean;
+  enabled: boolean;
+  host: string;
+  port: number;
+  mountpoint: string;
+  last_connected: string;
+  last_error: string;
+  bytes_received: number;
+  last_data_time: string;
+  rtcm_message_rate: number;
+  base_station_lat: number;
+  base_station_lon: number;
+  base_station_alt: number;
+  base_station_dist: number;
+  base_station_id: string;
+  base_station_found: boolean;
+}
+
+export interface YawOffsetResponse {
+  success: boolean;
+  yaw_offset: number;
+  error?: string;
+}
+
+export const FixQualityNames: Record<number, string> = {
+  0: 'Invalid',
+  1: 'GPS',
+  2: 'DGPS',
+  4: 'RTK Fixed',
+  5: 'RTK Float',
+};
+
+export const FixQualityColors: Record<number, string> = {
+  0: '#ef4444',
+  1: '#fbbf24',
+  2: '#60a5fa',
+  4: '#4ade80',
+  5: '#22c55e',
+};

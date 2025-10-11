@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Frodobot Rover Dashboard</title>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>Frodobot Rover Dashboard</h1>
+            <div class="status-indicator">
+                <div class="status-dot" id="statusDot"></div>
+                <span id="statusText">Connecting...</span>
+            </div>
+        </div>
+
+        <div class="left-panel">
+            <div class="stat-card">
+                <div class="stat-label">Battery</div>
+                <div class="stat-value" id="battery">--<span class="stat-unit">%</span></div>
+                <div class="progress-bar">
+                    <div class="progress-fill" id="batteryBar" style="width: 0%"></div>
+                </div>
+            </div>
+
+            <div class="stat-card">
+                <div class="stat-label">GPS Signal</div>
+                <div class="stat-value" id="gpsSignal">--<span class="stat-unit">%</span></div>
+                <div class="progress-bar">
+                    <div class="progress-fill" id="gpsBar" style="width: 0%"></div>
+                </div>
+            </div>
+
+            <div class="stat-card">
+                <div class="stat-label">Location</div>
+                <div class="gps-coords" id="gpsCoords">
+                    Lat: --<br>
+                    Lon: --
+                </div>
+            </div>
+
+            <div class="stat-card">
+                <div class="stat-label">Satellites</div>
+                <div class="stat-value" id="satellites">--</div>
+            </div>
+
+            <div class="stat-card">
+                <div class="stat-label">RTK Fix Type</div>
+                <div class="stat-value" id="fixType" style="font-size: 18px; color: #fbbf24;">GPS</div>
+                <div style="font-size: 11px; color: #a0a0a0; margin-top: 5px;">
+                    HDOP: <span id="hdop">--</span>
+                </div>
+            </div>
+
+            <div class="stat-card">
+                <div class="stat-label">Position Error</div>
+                <div class="stat-value" id="hpe">--<span class="stat-unit">m</span></div>
+                <div class="progress-bar" style="margin-top: 10px;">
+                    <div class="progress-fill" id="hpeBar" style="width: 0%"></div>
+                </div>
+                <div style="font-size: 11px; color: #a0a0a0; margin-top: 8px; text-align: center;" id="hpeDescription">
+                    Horizontal accuracy
+                </div>
+            </div>
+
+            <div class="stat-card" id="rtkStatusCard" style="display: none;">
+                <div class="stat-label">RTK Base Station</div>
+                <div style="font-size: 12px; color: #e0e0e0; margin-top: 8px;">
+                    <div style="margin-bottom: 4px;">
+                        <span style="color: #a0a0a0;">Status:</span>
+                        <span id="rtkConnected" style="color: #4ade80;">Connected</span>
+                    </div>
+                    <div style="margin-bottom: 4px;">
+                        <span style="color: #a0a0a0;">Distance:</span>
+                        <span id="rtkDistance">--</span> km
+                    </div>
+                    <div style="margin-bottom: 4px;">
+                        <span style="color: #a0a0a0;">Service:</span>
+                        <span id="rtkService">--</span>
+                    </div>
+                    <div style="font-size: 10px; color: #666; margin-top: 8px;">
+                        <span id="rtkLocation">--</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="main-view">
+            <canvas id="canvas3d"></canvas>
+        </div>
+
+        <div class="right-panel">
+            <div class="control-group">
+                <label>Update Rate</label>
+                <input type="range" id="hzSlider" min="1" max="50" value="10" step="1">
+                <div class="hz-display"><span id="hzValue">10</span> Hz</div>
+            </div>
+
+            <div class="control-group">
+                <label>Yaw Offset (Heading Correction)</label>
+                <input type="range" id="yawOffsetSlider" min="-180" max="180" value="0" step="1">
+                <div class="hz-display"><span id="yawOffsetValue">0</span>°</div>
+            </div>
+
+            <div class="stat-card">
+                <div class="stat-label">Orientation (AHRS)</div>
+                <div class="sensor-grid">
+                    <div class="sensor-item">
+                        <div class="label">Roll</div>
+                        <div class="value" id="roll">--°</div>
+                    </div>
+                    <div class="sensor-item">
+                        <div class="label">Pitch</div>
+                        <div class="value" id="pitch">--°</div>
+                    </div>
+                    <div class="sensor-item">
+                        <div class="label">Yaw</div>
+                        <div class="value" id="yaw">--°</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="stat-card">
+                <div class="stat-label">IMU Data</div>
+                <div class="sensor-grid">
+                    <div class="sensor-item">
+                        <div class="label">Accel X</div>
+                        <div class="value" id="accelX">--</div>
+                    </div>
+                    <div class="sensor-item">
+                        <div class="label">Accel Y</div>
+                        <div class="value" id="accelY">--</div>
+                    </div>
+                    <div class="sensor-item">
+                        <div class="label">Accel Z</div>
+                        <div class="value" id="accelZ">--</div>
+                    </div>
+                    <div class="sensor-item">
+                        <div class="label">Gyro X</div>
+                        <div class="value" id="gyroX">--</div>
+                    </div>
+                    <div class="sensor-item">
+                        <div class="label">Gyro Y</div>
+                        <div class="value" id="gyroY">--</div>
+                    </div>
+                    <div class="sensor-item">
+                        <div class="label">Gyro Z</div>
+                        <div class="value" id="gyroZ">--</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="stat-card">
+                <div class="stat-label">Motor RPMs</div>
+                <div class="sensor-grid">
+                    <div class="sensor-item">
+                        <div class="label">M1</div>
+                        <div class="value" id="rpm0">--</div>
+                    </div>
+                    <div class="sensor-item">
+                        <div class="label">M2</div>
+                        <div class="value" id="rpm1">--</div>
+                    </div>
+                    <div class="sensor-item">
+                        <div class="label">M3</div>
+                        <div class="value" id="rpm2">--</div>
+                    </div>
+                    <div class="sensor-item">
+                        <div class="label">M4</div>
+                        <div class="value" id="rpm3">--</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script type="module" src="/src/dashboard.ts"></script>
+</body>
+</html>

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Frodobot Control Panel</title>
+</head>
+<body>
+    <div class="landing-container">
+        <h1 class="landing-title">Frodobot Rover</h1>
+        <p class="landing-subtitle">Control & Monitoring System</p>
+
+        <div class="card-grid">
+            <a href="/dashboard.html" class="landing-card">
+                <div class="card-icon">📊</div>
+                <h2>Dashboard</h2>
+                <p>Real-time sensor data, RTK GPS status, 3D visualization</p>
+            </a>
+
+            <a href="/calibration.html" class="landing-card">
+                <div class="card-icon">⚙️</div>
+                <h2>Calibration</h2>
+                <p>Magnetometer and IMU calibration tools</p>
+            </a>
+        </div>
+
+        <div class="info-panel">
+            <h3>System Information</h3>
+            <div id="system-info">
+                <div class="info-row">
+                    <span class="info-label">Status:</span>
+                    <span id="status" class="info-value">Checking...</span>
+                </div>
+                <div class="info-row">
+                    <span class="info-label">Version:</span>
+                    <span id="version" class="info-value">--</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script type="module" src="/src/index.ts"></script>
+</body>
+</html>

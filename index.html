@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Frodobot Control Panel</title>
+  <script type="module" crossorigin>(function(){const o=document.createElement("link").relList;if(o&&o.supports&&o.supports("modulepreload"))return;for(const e of document.querySelectorAll('link[rel="modulepreload"]'))r(e);new MutationObserver(e=>{for(const t of e)if(t.type==="childList")for(const s of t.addedNodes)s.tagName==="LINK"&&s.rel==="modulepreload"&&r(s)}).observe(document,{childList:!0,subtree:!0});function n(e){const t={};return e.integrity&&(t.integrity=e.integrity),e.referrerPolicy&&(t.referrerPolicy=e.referrerPolicy),e.crossOrigin==="use-credentials"?t.credentials="include":e.crossOrigin==="anonymous"?t.credentials="omit":t.credentials="same-origin",t}function r(e){if(e.ep)return;e.ep=!0;const t=n(e);fetch(e.href,t)}})();async function c(){try{const o=await(await fetch("/api/version")).json(),n=document.getElementById("status"),r=document.getElementById("version");n&&(n.textContent="Online",n.style.color="#4ade80"),r&&(r.textContent=`v${o.version} (${o.build_time})`)}catch{const o=document.getElementById("status");o&&(o.textContent="Offline",o.style.color="#ef4444")}}document.readyState==="loading"?document.addEventListener("DOMContentLoaded",()=>c()):c();</script>
+  <style rel="stylesheet" crossorigin>body{font-family:Segoe UI,Tahoma,Geneva,Verdana,sans-serif;background:#0a0e27;color:#e0e0e0;margin:0;padding:0;min-height:100vh;display:flex;align-items:center;justify-content:center}.landing-container{max-width:900px;padding:40px 20px;text-align:center}.landing-title{font-size:48px;font-weight:700;background:linear-gradient(135deg,#667eea,#764ba2);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;margin-bottom:10px}.landing-subtitle{font-size:20px;color:#a0a0a0;margin-bottom:60px}.card-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:30px;margin-bottom:60px}.landing-card{background:#ffffff0d;border:2px solid rgba(102,126,234,.3);border-radius:15px;padding:40px 30px;text-decoration:none;color:#e0e0e0;transition:all .3s ease;backdrop-filter:blur(10px)}.landing-card:hover{border-color:#667eea;transform:translateY(-5px);box-shadow:0 10px 30px #667eea4d}.card-icon{font-size:60px;margin-bottom:20px}.landing-card h2{font-size:24px;font-weight:600;margin-bottom:15px;color:#fff}.landing-card p{font-size:14px;color:#a0a0a0;line-height:1.6}.info-panel{background:#ffffff0d;border-radius:10px;padding:30px;backdrop-filter:blur(10px)}.info-panel h3{font-size:18px;color:#667eea;margin-bottom:20px}#system-info{display:flex;flex-direction:column;gap:15px}.info-row{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.1)}.info-row:last-child{border-bottom:none}.info-label{font-size:14px;color:#a0a0a0;font-weight:600}.info-value{font-size:14px;font-family:Courier New,monospace}</style>
+</head>
+<body>
+    <div class="landing-container">
+        <h1 class="landing-title">Frodobot Rover</h1>
+        <p class="landing-subtitle">Control & Monitoring System</p>
+
+        <div class="card-grid">
+            <a href="/dashboard.html" class="landing-card">
+                <div class="card-icon">📊</div>
+                <h2>Dashboard</h2>
+                <p>Real-time sensor data, RTK GPS status, 3D visualization</p>
+            </a>
+
+            <a href="/calibration.html" class="landing-card">
+                <div class="card-icon">⚙️</div>
+                <h2>Calibration</h2>
+                <p>Magnetometer and IMU calibration tools</p>
+            </a>
+        </div>
+
+        <div class="info-panel">
+            <h3>System Information</h3>
+            <div id="system-info">
+                <div class="info-row">
+                    <span class="info-label">Status:</span>
+                    <span id="status" class="info-value">Checking...</span>
+                </div>
+                <div class="info-row">
+                    <span class="info-label">Version:</span>
+                    <span id="version" class="info-value">--</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+</body>
+</html>

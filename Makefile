@@ -17,10 +17,16 @@ GIT_HASH := $(shell git rev-parse --short HEAD 2>/dev/null || echo "no-git")
 # Build flags
 LDFLAGS := -X 'main.Version=$(VERSION)' -X 'main.BuildTime=$(BUILD_TIME)' -X 'main.GitHash=$(GIT_HASH)'
 
-.PHONY: all build deploy restart logs tail status stop clean help start update
+.PHONY: all build build-dashboard deploy restart logs tail status stop clean help start update
 
 # Default target
 all: build
+
+# Build dashboard (TypeScript -> single HTML file)
+build-dashboard:
+	@echo "Building dashboard from TypeScript..."
+	cd client && yarn build
+	@echo "✓ Dashboard built: dashboard.html"
 
 # Build for ARM v7
 build:
@@ -39,9 +45,9 @@ deploy: build
 	@echo "Pushing control script..."
 	adb push webserver-ctl.sh /data/apps/webserver-ctl.sh
 	adb shell "chmod +x /data/apps/webserver-ctl.sh"
-	@echo "Pushing dashboard HTML..."
+	@echo "Pushing web pages..."
+	adb push index.html /data/apps/index.html
 	adb push dashboard.html /data/apps/dashboard.html
-	@echo "Pushing calibration tool..."
 	adb push calibration.html /data/apps/calibration.html
 	@echo "✓ Deploy complete"
 
@@ -101,8 +107,9 @@ help:
 	@echo "Usage: make [target] [DEVICE_IP=x.x.x.x]"
 	@echo ""
 	@echo "Targets:"
-	@echo "  build        - Build ARM binary"
-	@echo "  deploy       - Build and deploy to device"
+	@echo "  build            - Build ARM binary"
+	@echo "  build-dashboard  - Build dashboard from TypeScript (client/)"
+	@echo "  deploy           - Build and deploy to device"
 	@echo "  start        - Deploy and start web server"
 	@echo "  restart      - Restart web server on device"
 	@echo "  update       - Deploy and restart (recommended)"
