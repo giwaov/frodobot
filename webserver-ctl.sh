@@ -1,11 +1,10 @@
 #!/bin/sh
 # Frodobot Web Server Control Script
-# Usage: webserver-ctl.sh {start|stop|restart|status|logs} [direct|api]
+# Usage: webserver-ctl.sh {start|stop|restart|status|logs}
 
 WEBSERVER_BIN="/data/apps/webserver"
 PID_FILE="/data/apps/webserver.pid"
 LOG_FILE="/data/webserver.log"
-DEFAULT_MODE="direct"
 
 get_pid() {
     if [ -f "$PID_FILE" ]; then
@@ -28,33 +27,38 @@ is_running() {
 }
 
 start_webserver() {
-    MODE="${1:-$DEFAULT_MODE}"
-
     if is_running; then
         echo "Web server is already running (PID: $(get_pid))"
         return 1
     fi
 
-    echo "Starting web server in $MODE mode..."
+    echo "Starting web server..."
 
-    # Stop conflicting services if in direct mode
-    if [ "$MODE" = "direct" ]; then
-        echo "Stopping frodobot services to free serial port..."
-        killall frodobot.bin 2>/dev/null || true
-        killall frodobot-uart 2>/dev/null || true
-        killall frodobot.sh 2>/dev/null || true
-        sleep 1
+    # Stop conflicting services to free serial port
+    echo "Stopping frodobot services to free serial port..."
+    killall frodobot.bin 2>/dev/null || true
+    killall frodobot-uart 2>/dev/null || true
+    killall frodobot.sh 2>/dev/null || true
+    sleep 1
+
+    # Check log file size and rotate if > 10MB
+    if [ -f "$LOG_FILE" ]; then
+        LOG_SIZE=$(wc -c < "$LOG_FILE" 2>/dev/null || echo 0)
+        MAX_SIZE=$((10 * 1024 * 1024))  # 10 MB in bytes
+
+        if [ "$LOG_SIZE" -gt "$MAX_SIZE" ]; then
+            echo "Log file exceeds 10MB, rotating..."
+            # Keep last 1000 lines
+            tail -1000 "$LOG_FILE" > "${LOG_FILE}.tmp"
+            mv "${LOG_FILE}.tmp" "$LOG_FILE"
+        fi
     fi
 
     # Clear old log file
     > "$LOG_FILE"
 
     # Start the web server (detached from terminal)
-    if [ "$MODE" = "direct" ]; then
-        nohup "$WEBSERVER_BIN" --direct >> "$LOG_FILE" 2>&1 </dev/null &
-    else
-        nohup "$WEBSERVER_BIN" >> "$LOG_FILE" 2>&1 </dev/null &
-    fi
+    nohup "$WEBSERVER_BIN" >> "$LOG_FILE" 2>&1 </dev/null &
 
     # Save PID
     echo $! > "$PID_FILE"
@@ -64,7 +68,6 @@ start_webserver() {
 
     if is_running; then
         echo "Web server started successfully (PID: $(get_pid))"
-        echo "Mode: $MODE"
         echo "Log: $LOG_FILE"
         echo "URL: http://$(hostname):3000"
         return 0
@@ -148,7 +151,7 @@ show_logs() {
 # Main command handling
 case "$1" in
     start)
-        start_webserver "$2"
+        start_webserver
         ;;
     stop)
         stop_webserver
@@ -156,7 +159,7 @@ case "$1" in
     restart)
         stop_webserver
         sleep 1
-        start_webserver "$2"
+        start_webserver
         ;;
     status)
         status_webserver
@@ -165,25 +168,20 @@ case "$1" in
         show_logs
         ;;
     *)
-        echo "Usage: $0 {start|stop|restart|status|logs} [direct|api]"
+        echo "Usage: $0 {start|stop|restart|status|logs}"
         echo ""
         echo "Commands:"
-        echo "  start [mode]   - Start web server (default: direct mode)"
-        echo "  stop           - Stop web server"
-        echo "  restart [mode] - Restart web server"
-        echo "  status         - Check if web server is running"
-        echo "  logs           - Follow log file (Ctrl+C to exit)"
-        echo ""
-        echo "Modes:"
-        echo "  direct - Direct hardware access (stops frodobot services)"
-        echo "  api    - API proxy mode (requires frodobot running)"
+        echo "  start    - Start web server"
+        echo "  stop     - Stop web server"
+        echo "  restart  - Restart web server"
+        echo "  status   - Check if web server is running"
+        echo "  logs     - Follow log file (Ctrl+C to exit)"
         echo ""
         echo "Examples:"
-        echo "  $0 start direct    - Start in direct mode"
-        echo "  $0 start api       - Start in API mode"
-        echo "  $0 restart         - Restart in default mode (direct)"
-        echo "  $0 status          - Check status"
-        echo "  $0 logs            - View logs"
+        echo "  $0 start    - Start web server"
+        echo "  $0 restart  - Restart web server"
+        echo "  $0 status   - Check status"
+        echo "  $0 logs     - View logs"
         exit 1
         ;;
 esac

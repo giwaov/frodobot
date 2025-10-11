@@ -9,7 +9,7 @@ ARM_BINARY = webserver-arm
 REMOTE_PATH = /data/apps/webserver
 LOG_PATH = /data/webserver.log
 
-.PHONY: all build deploy restart logs tail status stop clean help direct api update
+.PHONY: all build deploy restart logs tail status stop clean help start update
 
 # Default target
 all: build
@@ -34,31 +34,22 @@ deploy: build
 	adb push dashboard.html /data/apps/dashboard.html
 	@echo "✓ Deploy complete"
 
-# Restart the web server (MODE=direct or MODE=api)
+# Restart the web server
 restart:
 	@echo "Restarting web server on $(DEVICE_IP)..."
 	adb connect $(DEVICE_IP)
-	@if [ "$(MODE)" = "api" ]; then \
-		adb shell "/data/apps/webserver-ctl.sh restart api"; \
-	else \
-		adb shell "/data/apps/webserver-ctl.sh restart direct"; \
-	fi
+	@echo "Stopping any running instances..."
+	-@adb shell "killall webserver" 2>/dev/null || true
+	@sleep 1
+	adb shell "/data/apps/webserver-ctl.sh start"
 
-# Deploy and restart in one step
+# Deploy and restart in one step (recommended)
 update: deploy restart
 	@echo "✓ Update complete - server running at http://$(DEVICE_IP):3000"
 
-# Start in direct hardware mode
-direct: deploy
-	@echo "Starting in DIRECT hardware mode..."
-	@$(MAKE) restart MODE=direct
-	@echo "✓ Direct mode enabled - frodobot services stopped"
-
-# Start in API mode (default)
-api: deploy
-	@echo "Starting in API mode..."
-	@$(MAKE) restart MODE=api
-	@echo "✓ API mode enabled"
+# Deploy and start the web server
+start: deploy restart
+	@echo "✓ Web server deployed and started"
 
 # View logs
 logs:
@@ -104,10 +95,9 @@ help:
 	@echo "Targets:"
 	@echo "  build        - Build ARM binary"
 	@echo "  deploy       - Build and deploy to device"
+	@echo "  start        - Deploy and start web server"
 	@echo "  restart      - Restart web server on device"
 	@echo "  update       - Deploy and restart (recommended)"
-	@echo "  direct       - Deploy and start in DIRECT hardware mode"
-	@echo "  api          - Deploy and start in API mode (default)"
 	@echo "  logs         - View web server logs (snapshot)"
 	@echo "  tail         - Follow web server logs in real-time"
 	@echo "  status       - Check if server is running"
@@ -116,18 +106,13 @@ help:
 	@echo "  test-local   - Run server locally on Mac"
 	@echo "  help         - Show this help"
 	@echo ""
-	@echo "Modes:"
-	@echo "  API mode     - Uses frodobot.bin API (frodobot services running)"
-	@echo "  DIRECT mode  - Reads hardware directly (stops frodobot services)"
-	@echo ""
 	@echo "Environment Variables:"
 	@echo "  DEVICE_IP    - Device IP address (default: $(DEVICE_IP))"
-	@echo "  MODE         - Server mode: 'direct' or 'api'"
 	@echo ""
 	@echo "Examples:"
-	@echo "  make direct                    - Deploy in direct hardware mode"
-	@echo "  make api                       - Deploy in API mode"
-	@echo "  make restart MODE=direct       - Restart in direct mode"
-	@echo "  make update                    - Build, deploy, and restart (API mode)"
-	@echo "  make logs"
-	@echo "  make status"
+	@echo "  make start     - Deploy and start web server"
+	@echo "  make update    - Build, deploy, and restart"
+	@echo "  make restart   - Restart web server"
+	@echo "  make logs      - View logs snapshot"
+	@echo "  make tail      - Follow logs in real-time"
+	@echo "  make status    - Check server status"
