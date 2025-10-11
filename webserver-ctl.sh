@@ -1,0 +1,191 @@
+#!/bin/sh
+# Frodobot Web Server Control Script
+# Usage: webserver-ctl.sh {start|stop|restart|status|logs} [direct|api]
+
+WEBSERVER_BIN="/data/apps/webserver"
+PID_FILE="/data/apps/webserver.pid"
+LOG_FILE="/data/webserver.log"
+DEFAULT_MODE="direct"
+
+get_pid() {
+    if [ -f "$PID_FILE" ]; then
+        cat "$PID_FILE"
+    fi
+}
+
+is_running() {
+    PID=$(get_pid)
+    if [ -n "$PID" ]; then
+        if ps | grep -v grep | grep "^ *$PID " > /dev/null; then
+            return 0
+        else
+            # PID file exists but process is dead
+            rm -f "$PID_FILE"
+            return 1
+        fi
+    fi
+    return 1
+}
+
+start_webserver() {
+    MODE="${1:-$DEFAULT_MODE}"
+
+    if is_running; then
+        echo "Web server is already running (PID: $(get_pid))"
+        return 1
+    fi
+
+    echo "Starting web server in $MODE mode..."
+
+    # Stop conflicting services if in direct mode
+    if [ "$MODE" = "direct" ]; then
+        echo "Stopping frodobot services to free serial port..."
+        killall frodobot.bin 2>/dev/null || true
+        killall frodobot-uart 2>/dev/null || true
+        killall frodobot.sh 2>/dev/null || true
+        sleep 1
+    fi
+
+    # Clear old log file
+    > "$LOG_FILE"
+
+    # Start the web server (detached from terminal)
+    if [ "$MODE" = "direct" ]; then
+        nohup "$WEBSERVER_BIN" --direct >> "$LOG_FILE" 2>&1 </dev/null &
+    else
+        nohup "$WEBSERVER_BIN" >> "$LOG_FILE" 2>&1 </dev/null &
+    fi
+
+    # Save PID
+    echo $! > "$PID_FILE"
+
+    # Wait a moment and check if it started successfully
+    sleep 2
+
+    if is_running; then
+        echo "Web server started successfully (PID: $(get_pid))"
+        echo "Mode: $MODE"
+        echo "Log: $LOG_FILE"
+        echo "URL: http://$(hostname):3000"
+        return 0
+    else
+        echo "Failed to start web server. Check logs:"
+        tail -20 "$LOG_FILE"
+        rm -f "$PID_FILE"
+        return 1
+    fi
+}
+
+stop_webserver() {
+    if ! is_running; then
+        echo "Web server is not running"
+        rm -f "$PID_FILE"
+        return 0
+    fi
+
+    PID=$(get_pid)
+    echo "Stopping web server (PID: $PID)..."
+
+    kill "$PID" 2>/dev/null
+
+    # Wait up to 5 seconds for graceful shutdown
+    for i in 1 2 3 4 5; do
+        if ! is_running; then
+            echo "Web server stopped"
+            rm -f "$PID_FILE"
+            return 0
+        fi
+        sleep 1
+    done
+
+    # Force kill if still running
+    echo "Forcing shutdown..."
+    kill -9 "$PID" 2>/dev/null
+    sleep 1
+
+    if ! is_running; then
+        echo "Web server stopped"
+        rm -f "$PID_FILE"
+        return 0
+    else
+        echo "Failed to stop web server"
+        return 1
+    fi
+}
+
+status_webserver() {
+    if is_running; then
+        PID=$(get_pid)
+        echo "Web server is running (PID: $PID)"
+
+        # Try to get server status via API
+        if command -v curl > /dev/null 2>&1; then
+            echo ""
+            curl -s http://localhost:3000/api/status 2>/dev/null | head -3 || true
+        fi
+
+        # Show recent log entries
+        echo ""
+        echo "Recent log entries:"
+        tail -5 "$LOG_FILE" 2>/dev/null || echo "No logs available"
+
+        return 0
+    else
+        echo "Web server is not running"
+        return 1
+    fi
+}
+
+show_logs() {
+    if [ -f "$LOG_FILE" ]; then
+        tail -f "$LOG_FILE"
+    else
+        echo "No log file found at $LOG_FILE"
+        return 1
+    fi
+}
+
+# Main command handling
+case "$1" in
+    start)
+        start_webserver "$2"
+        ;;
+    stop)
+        stop_webserver
+        ;;
+    restart)
+        stop_webserver
+        sleep 1
+        start_webserver "$2"
+        ;;
+    status)
+        status_webserver
+        ;;
+    logs)
+        show_logs
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart|status|logs} [direct|api]"
+        echo ""
+        echo "Commands:"
+        echo "  start [mode]   - Start web server (default: direct mode)"
+        echo "  stop           - Stop web server"
+        echo "  restart [mode] - Restart web server"
+        echo "  status         - Check if web server is running"
+        echo "  logs           - Follow log file (Ctrl+C to exit)"
+        echo ""
+        echo "Modes:"
+        echo "  direct - Direct hardware access (stops frodobot services)"
+        echo "  api    - API proxy mode (requires frodobot running)"
+        echo ""
+        echo "Examples:"
+        echo "  $0 start direct    - Start in direct mode"
+        echo "  $0 start api       - Start in API mode"
+        echo "  $0 restart         - Restart in default mode (direct)"
+        echo "  $0 status          - Check status"
+        echo "  $0 logs            - View logs"
+        exit 1
+        ;;
+esac
+
+exit $?

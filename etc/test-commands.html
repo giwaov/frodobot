@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>UCP Command Tester</title>
+    <style>
+        body {
+            font-family: monospace;
+            max-width: 800px;
+            margin: 50px auto;
+            padding: 20px;
+        }
+        .panel {
+            border: 1px solid #ccc;
+            padding: 15px;
+            margin: 10px 0;
+            border-radius: 5px;
+        }
+        button {
+            padding: 10px 20px;
+            margin: 5px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+        .status {
+            background: #f0f0f0;
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 3px;
+        }
+        .success {
+            color: green;
+        }
+        .error {
+            color: red;
+        }
+        #log {
+            background: #000;
+            color: #0f0;
+            padding: 10px;
+            height: 300px;
+            overflow-y: scroll;
+            font-size: 12px;
+        }
+    </style>
+</head>
+<body>
+    <h1>UCP Command Tester</h1>
+
+    <div class="panel">
+        <h3>Connection</h3>
+        <div class="status" id="connection-status">Disconnected</div>
+        <input type="text" id="ws-url" value="ws://10.227.1.117:3000/ws" style="width: 300px">
+        <button onclick="connect()">Connect</button>
+        <button onclick="disconnect()">Disconnect</button>
+    </div>
+
+    <div class="panel">
+        <h3>Motor Control</h3>
+        <label>Speed: <input type="number" id="speed" value="0" min="-100" max="100" style="width: 80px"></label>
+        <label>Angular: <input type="number" id="angular" value="0" min="-100" max="100" style="width: 80px"></label>
+        <button onclick="sendMotorCommand()">Send Motor Command</button>
+        <br><br>
+        <button onclick="sendMotorCommand(30, 0)">Forward (30)</button>
+        <button onclick="sendMotorCommand(-30, 0)">Backward (-30)</button>
+        <button onclick="sendMotorCommand(0, 30)">Turn Right (30)</button>
+        <button onclick="sendMotorCommand(0, -30)">Turn Left (-30)</button>
+        <button onclick="sendMotorCommand(0, 0)">STOP</button>
+    </div>
+
+    <div class="panel">
+        <h3>Calibration Commands</h3>
+        <button onclick="sendCommand('imu_start')">Start IMU Calibration</button>
+        <button onclick="sendCommand('imu_end')">End IMU Calibration</button>
+        <br>
+        <button onclick="sendCommand('mag_start')">Start Mag Calibration</button>
+        <button onclick="sendCommand('mag_end')">End Mag Calibration</button>
+        <br>
+        <button onclick="sendCommand('imu_read')">Read Calibration Data</button>
+    </div>
+
+    <div class="panel">
+        <h3>Other Commands</h3>
+        <button onclick="sendCommand('keepalive')">Send Keep-Alive</button>
+    </div>
+
+    <div class="panel">
+        <h3>Log</h3>
+        <div id="log"></div>
+        <button onclick="clearLog()">Clear Log</button>
+    </div>
+
+    <script>
+        let ws = null;
+        let connected = false;
+
+        function log(message, className = '') {
+            const logDiv = document.getElementById('log');
+            const timestamp = new Date().toLocaleTimeString();
+            const entry = document.createElement('div');
+            entry.className = className;
+            entry.textContent = `[${timestamp}] ${message}`;
+            logDiv.appendChild(entry);
+            logDiv.scrollTop = logDiv.scrollHeight;
+        }
+
+        function updateStatus(message, isConnected) {
+            const statusDiv = document.getElementById('connection-status');
+            statusDiv.textContent = message;
+            statusDiv.style.color = isConnected ? 'green' : 'red';
+            connected = isConnected;
+        }
+
+        function connect() {
+            const url = document.getElementById('ws-url').value;
+            log(`Connecting to ${url}...`);
+
+            try {
+                ws = new WebSocket(url);
+
+                ws.onopen = () => {
+                    log('✓ Connected', 'success');
+                    updateStatus('Connected', true);
+                };
+
+                ws.onmessage = (event) => {
+                    try {
+                        const data = JSON.parse(event.data);
+
+                        // Check if it's a command response
+                        if (data.success !== undefined) {
+                            if (data.success) {
+                                log(`✓ ${data.message || 'Command successful'}`, 'success');
+                            } else {
+                                log(`✗ ${data.error || 'Command failed'}`, 'error');
+                            }
+                        } else {
+                            // It's telemetry data - show reduced info
+                            log(`Telemetry: Battery=${data.battery}%, Yaw=${data.yaw.toFixed(1)}°`);
+                        }
+                    } catch (e) {
+                        log(`Parse error: ${e.message}`, 'error');
+                    }
+                };
+
+                ws.onerror = (error) => {
+                    log(`WebSocket error: ${error}`, 'error');
+                    updateStatus('Error', false);
+                };
+
+                ws.onclose = () => {
+                    log('✗ Disconnected', 'error');
+                    updateStatus('Disconnected', false);
+                };
+
+            } catch (e) {
+                log(`Connection error: ${e.message}`, 'error');
+                updateStatus('Error', false);
+            }
+        }
+
+        function disconnect() {
+            if (ws) {
+                ws.close();
+                ws = null;
+                log('Disconnecting...');
+            }
+        }
+
+        function sendCommand(type, data = null) {
+            if (!connected || !ws) {
+                log('Not connected!', 'error');
+                return;
+            }
+
+            const command = {
+                type: type,
+                data: data || {}
+            };
+
+            try {
+                ws.send(JSON.stringify(command));
+                log(`→ Sent command: ${type}`);
+            } catch (e) {
+                log(`Send error: ${e.message}`, 'error');
+            }
+        }
+
+        function sendMotorCommand(speed = null, angular = null) {
+            if (speed === null) {
+                speed = parseInt(document.getElementById('speed').value);
+            }
+            if (angular === null) {
+                angular = parseInt(document.getElementById('angular').value);
+            }
+
+            const data = {
+                speed: speed,
+                angular: angular
+            };
+
+            sendCommand('motor', data);
+        }
+
+        function clearLog() {
+            document.getElementById('log').innerHTML = '';
+        }
+
+        // Auto-connect on load
+        window.onload = () => {
+            log('Page loaded. Click Connect to start.');
+        };
+    </script>
+</body>
+</html>

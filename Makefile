@@ -9,7 +9,7 @@ ARM_BINARY = webserver-arm
 REMOTE_PATH = /data/apps/webserver
 LOG_PATH = /data/webserver.log
 
-.PHONY: all build deploy restart logs status clean help direct api
+.PHONY: all build deploy restart logs tail status stop clean help direct api update
 
 # Default target
 all: build
@@ -27,6 +27,9 @@ deploy: build
 	@echo "Pushing binary to device..."
 	adb push $(ARM_BINARY) $(REMOTE_PATH)
 	adb shell "chmod +x $(REMOTE_PATH)"
+	@echo "Pushing control script..."
+	adb push webserver-ctl.sh /data/apps/webserver-ctl.sh
+	adb shell "chmod +x /data/apps/webserver-ctl.sh"
 	@echo "Pushing dashboard HTML..."
 	adb push dashboard.html /data/apps/dashboard.html
 	@echo "✓ Deploy complete"
@@ -35,19 +38,11 @@ deploy: build
 restart:
 	@echo "Restarting web server on $(DEVICE_IP)..."
 	adb connect $(DEVICE_IP)
-	adb shell "killall webserver || true"
-	@sleep 1
-	@if [ "$(MODE)" = "direct" ]; then \
-		echo "Starting in DIRECT mode (stopping frodobot services)..."; \
-		adb shell "killall frodobot.bin frodobot-uart || true"; \
-		sleep 1; \
-		adb shell "$(REMOTE_PATH) --direct > $(LOG_PATH) 2>&1 &"; \
+	@if [ "$(MODE)" = "api" ]; then \
+		adb shell "/data/apps/webserver-ctl.sh restart api"; \
 	else \
-		echo "Starting in API mode..."; \
-		adb shell "$(REMOTE_PATH) > $(LOG_PATH) 2>&1 &"; \
+		adb shell "/data/apps/webserver-ctl.sh restart direct"; \
 	fi
-	@sleep 1
-	@echo "✓ Web server restarted"
 
 # Deploy and restart in one step
 update: deploy restart
@@ -71,21 +66,23 @@ logs:
 	adb connect $(DEVICE_IP)
 	adb shell "cat $(LOG_PATH)"
 
+# Follow logs in real-time
+tail:
+	@echo "Following logs from $(DEVICE_IP) (Ctrl+C to exit)..."
+	adb connect $(DEVICE_IP)
+	adb shell "/data/apps/webserver-ctl.sh logs"
+
 # Check if server is running
 status:
 	@echo "Checking status on $(DEVICE_IP)..."
 	adb connect $(DEVICE_IP)
-	@adb shell "ps | grep webserver | grep -v grep" || echo "Web server not running"
-	@echo ""
-	@echo "Testing connection..."
-	@curl -s http://$(DEVICE_IP):3000/api/status || echo "Server not responding"
+	adb shell "/data/apps/webserver-ctl.sh status"
 
 # Stop the web server
 stop:
 	@echo "Stopping web server on $(DEVICE_IP)..."
 	adb connect $(DEVICE_IP)
-	adb shell "killall webserver || true"
-	@echo "✓ Web server stopped"
+	adb shell "/data/apps/webserver-ctl.sh stop"
 
 # Clean local build files
 clean:
@@ -111,7 +108,8 @@ help:
 	@echo "  update       - Deploy and restart (recommended)"
 	@echo "  direct       - Deploy and start in DIRECT hardware mode"
 	@echo "  api          - Deploy and start in API mode (default)"
-	@echo "  logs         - View web server logs"
+	@echo "  logs         - View web server logs (snapshot)"
+	@echo "  tail         - Follow web server logs in real-time"
 	@echo "  status       - Check if server is running"
 	@echo "  stop         - Stop web server"
 	@echo "  clean        - Remove build files"

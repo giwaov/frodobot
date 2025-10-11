@@ -325,3 +325,146 @@ func (t *UCPTelemetry) GetBatteryPercent() int {
 		return percent
 	}
 }
+
+// ========================================================================
+// UCP COMMAND STRUCTURES AND WRITE FUNCTIONS
+// ========================================================================
+
+// IMU Correction Types
+const (
+	UICT_MAG = 1 // Magnetometer calibration
+	UICT_IMU = 2 // IMU (accelerometer/gyroscope) calibration
+)
+
+// Motor Control Command (ID 0x02)
+type UCPMotorControl struct {
+	Speed     int16  // Linear speed (-100 to 100)
+	Angular   int16  // Angular velocity (-100 to 100)
+	FrontLED  int16  // Front LED control
+	BackLED   int16  // Back LED control
+	Version   uint16 // Protocol version
+	Reserve1  uint16 // Reserved
+	Reserve2  uint32 // Reserved
+}
+
+// IMU Correction Command (ID 0x03 start, 0x04 end)
+type UCPIMUCorrection struct {
+	Type uint8 // UICT_MAG or UICT_IMU
+}
+
+// IMU Write Command (ID 0x06)
+type UCPIMUWrite struct {
+	AccBiasX  uint16
+	AccBiasY  uint16
+	AccBiasZ  uint16
+	GyroBiasX uint16
+	GyroBiasY uint16
+	GyroBiasZ uint16
+}
+
+// Magnetometer Write Command (ID 0x07)
+type UCPMagWrite struct {
+	MagBiasX uint16
+	MagBiasY uint16
+	MagBiasZ uint16
+}
+
+// Generic UCP packet writer with CRC16
+func writeUCPPacket(port io.Writer, commandID uint8, payload []byte) error {
+	// Calculate total packet length (header + payload)
+	packetLen := uint16(4 + len(payload))
+
+	// Build complete packet for CRC calculation
+	packet := make([]byte, 0, 2+4+len(payload)+2)
+
+	// Add sync bytes
+	packet = append(packet, 0xFD, 0xFF)
+
+	// Add header
+	lenBytes := make([]byte, 2)
+	binary.LittleEndian.PutUint16(lenBytes, packetLen)
+	packet = append(packet, lenBytes...)
+	packet = append(packet, commandID)
+	packet = append(packet, 0) // Index
+
+	// Add payload
+	packet = append(packet, payload...)
+
+	// Calculate and append CRC16
+	crc := crc16(packet)
+	crcBytes := make([]byte, 2)
+	binary.LittleEndian.PutUint16(crcBytes, crc)
+	packet = append(packet, crcBytes...)
+
+	// Write entire packet
+	_, err := port.Write(packet)
+	return err
+}
+
+// WriteMotorControl sends a motor control command (ID 0x02)
+func WriteMotorControl(port io.Writer, speed, angular int16) error {
+	cmd := UCPMotorControl{
+		Speed:    speed,
+		Angular:  angular,
+		FrontLED: 0,
+		BackLED:  0,
+		Version:  0,
+		Reserve1: 0,
+		Reserve2: 0,
+	}
+
+	// Serialize payload
+	payload := make([]byte, 18) // 2+2+2+2+2+2+4 = 18 bytes
+	binary.LittleEndian.PutUint16(payload[0:2], uint16(cmd.Speed))
+	binary.LittleEndian.PutUint16(payload[2:4], uint16(cmd.Angular))
+	binary.LittleEndian.PutUint16(payload[4:6], uint16(cmd.FrontLED))
+	binary.LittleEndian.PutUint16(payload[6:8], uint16(cmd.BackLED))
+	binary.LittleEndian.PutUint16(payload[8:10], cmd.Version)
+	binary.LittleEndian.PutUint16(payload[10:12], cmd.Reserve1)
+	binary.LittleEndian.PutUint32(payload[12:16], cmd.Reserve2)
+
+	return writeUCPPacket(port, UCP_MOTOR_CTL, payload)
+}
+
+// WriteKeepAlive sends a keep-alive/heartbeat command (ID 0x01)
+func WriteKeepAlive(port io.Writer) error {
+	return writeUCPPacket(port, UCP_KEEP_ALIVE, nil)
+}
+
+// WriteIMUCorrectionStart sends command to start IMU/mag calibration (ID 0x03)
+func WriteIMUCorrectionStart(port io.Writer, correctionType uint8) error {
+	payload := []byte{correctionType}
+	return writeUCPPacket(port, UCP_IMU_CORRECTION_START, payload)
+}
+
+// WriteIMUCorrectionEnd sends command to end IMU/mag calibration (ID 0x04)
+func WriteIMUCorrectionEnd(port io.Writer, correctionType uint8) error {
+	payload := []byte{correctionType}
+	return writeUCPPacket(port, UCP_IMU_CORRECTION_END, payload)
+}
+
+// WriteIMUCalibration writes IMU calibration parameters (ID 0x06)
+func WriteIMUCalibration(port io.Writer, cmd *UCPIMUWrite) error {
+	payload := make([]byte, 12) // 6 * 2 bytes
+	binary.LittleEndian.PutUint16(payload[0:2], cmd.AccBiasX)
+	binary.LittleEndian.PutUint16(payload[2:4], cmd.AccBiasY)
+	binary.LittleEndian.PutUint16(payload[4:6], cmd.AccBiasZ)
+	binary.LittleEndian.PutUint16(payload[6:8], cmd.GyroBiasX)
+	binary.LittleEndian.PutUint16(payload[8:10], cmd.GyroBiasY)
+	binary.LittleEndian.PutUint16(payload[10:12], cmd.GyroBiasZ)
+	return writeUCPPacket(port, UCP_IMU_WRITE, payload)
+}
+
+// WriteMagCalibration writes magnetometer calibration parameters (ID 0x07)
+func WriteMagCalibration(port io.Writer, cmd *UCPMagWrite) error {
+	payload := make([]byte, 6) // 3 * 2 bytes
+	binary.LittleEndian.PutUint16(payload[0:2], cmd.MagBiasX)
+	binary.LittleEndian.PutUint16(payload[2:4], cmd.MagBiasY)
+	binary.LittleEndian.PutUint16(payload[4:6], cmd.MagBiasZ)
+	return writeUCPPacket(port, UCP_MAG_WRITE, payload)
+}
+
+// WriteIMUMagRead requests to read IMU and magnetometer calibration values (ID 0x08)
+func WriteIMUMagRead(port io.Writer) error {
+	return writeUCPPacket(port, UCP_IMUMAG_READ, nil)
+}
