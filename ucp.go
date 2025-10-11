@@ -86,17 +86,20 @@ type UCPHeader struct {
 
 // UCP Telemetry Report (ID 0x5) - matches ucp_rep_t from ucp.h
 type UCPTelemetry struct {
-	Header     UCPHeader
-	Voltage    uint16   // Battery voltage
-	RPM        [4]int16 // Motor RPMs
-	Accel      [3]int16 // Accelerometer (x,y,z)
-	Gyro       [3]int16 // Gyroscope (x,y,z)
-	Mag        [3]int16 // Magnetometer (x,y,z)
-	Heading    int16    // Heading angle from IMU/mag
-	StopSwitch uint8    // Emergency stop switch status
-	ErrorCode  uint8    // Error code for system state
-	Reserve    uint16   // Reserved field
-	Version    uint16   // Firmware/protocol version
+	Header         UCPHeader
+	BatteryPercent uint16   // Battery percentage (0-100) - bytes 6-7
+	RPM            [4]int16 // Motor RPMs
+	Accel          [3]int16 // Accelerometer (x,y,z)
+	Gyro           [3]int16 // Gyroscope (x,y,z)
+	Mag            [3]int16 // Magnetometer (x,y,z)
+	Heading        int16    // Heading angle from IMU/mag
+	StopSwitch     uint8    // Emergency stop switch status
+	ErrorCode      uint8    // Error code for system state
+	Reserve        uint16   // Reserved field
+	Version        uint16   // Firmware/protocol version
+	Power          uint8    // Power in watts - byte 36
+	Voltage        uint8    // Voltage * 10 (divide by 10 to get actual voltage) - byte 37
+	Current        uint16   // Current * 100 (divide by 100 to get actual current in A) - bytes 38-39
 }
 
 // Write UCP command packet to serial port
@@ -242,8 +245,17 @@ func ReadUCPPacket(port io.Reader) (*UCPPacket, error) {
 	} else if header.ID == UCP_RPM_REPORT {
 		// Parse telemetry
 		telem := &UCPTelemetry{Header: header}
+
+		// Debug: show raw payload
+		if debugMode {
+			fmt.Printf("[UCP] Parsing telemetry packet, payload length: %d bytes\n", len(payloadBuf))
+			if len(payloadBuf) >= 36 {
+				fmt.Printf("[UCP] Bytes 30-35 (power/voltage/current/version): % 02X\n", payloadBuf[30:36])
+			}
+		}
+
 		offset := 0
-		telem.Voltage = binary.LittleEndian.Uint16(payloadBuf[offset : offset+2])
+		telem.BatteryPercent = binary.LittleEndian.Uint16(payloadBuf[offset : offset+2])
 		offset += 2
 
 		for i := 0; i < 4; i++ {
@@ -271,24 +283,39 @@ func ReadUCPPacket(port io.Reader) (*UCPPacket, error) {
 			offset += 2
 		}
 
+		// Parse power, voltage, current (bytes 30-33 in payload) BEFORE version
 		if offset+1 <= len(payloadBuf) {
-			telem.StopSwitch = payloadBuf[offset]
+			telem.Power = payloadBuf[offset]
+			if debugMode {
+				fmt.Printf("[UCP] Power at offset %d: raw=%d (%dW)\n", offset, telem.Power, telem.Power)
+			}
 			offset += 1
 		}
 
 		if offset+1 <= len(payloadBuf) {
-			telem.ErrorCode = payloadBuf[offset]
+			telem.Voltage = payloadBuf[offset]
+			if debugMode {
+				fmt.Printf("[UCP] Voltage at offset %d: raw=%d (%.1fV)\n", offset, telem.Voltage, float64(telem.Voltage)/10.0)
+			}
 			offset += 1
 		}
 
 		if offset+2 <= len(payloadBuf) {
-			telem.Reserve = binary.LittleEndian.Uint16(payloadBuf[offset : offset+2])
+			telem.Current = binary.LittleEndian.Uint16(payloadBuf[offset : offset+2])
+			if debugMode {
+				fmt.Printf("[UCP] Current at offset %d: raw=%d (%.2fA)\n", offset, telem.Current, float64(telem.Current)/100.0)
+			}
 			offset += 2
 		}
 
+		// Version comes AFTER power/voltage/current (bytes 34-35 in payload)
 		if offset+2 <= len(payloadBuf) {
 			telem.Version = binary.LittleEndian.Uint16(payloadBuf[offset : offset+2])
+			offset += 2
 		}
+
+		// Note: StopSwitch, ErrorCode, Reserve are not in this packet version
+		// They may be in a future firmware update
 
 		packet.Telemetry = telem
 	} else if header.ID == UCP_IMU_WRITE {
@@ -369,36 +396,23 @@ func (t *UCPTelemetry) GetMagUT() (x, y, z float64) {
 }
 
 func (t *UCPTelemetry) GetVoltage() float64 {
-	// Convert to actual voltage in Volts
-	// Raw value scale: 0.3V per unit (calibrated for 24V system)
-	return float64(t.Voltage) * 0.3
+	// Voltage field contains voltage * 10, so divide by 10 to get actual volts
+	return float64(t.Voltage) / 10.0
 }
 
 func (t *UCPTelemetry) GetBatteryPercent() int {
-	voltage := t.GetVoltage()
-	// Assuming 12V lead acid battery: 12.6V = 100%, 11.5V = 0%
-	// Or could be 24V system
-	if voltage > 20 {
-		// Likely 24V system: 25.2V = 100%, 21V = 0%
-		percent := int((voltage - 21.0) / (25.2 - 21.0) * 100)
-		if percent > 100 {
-			return 100
-		}
-		if percent < 0 {
-			return 0
-		}
-		return percent
-	} else {
-		// 12V system
-		percent := int((voltage - 11.5) / (12.6 - 11.5) * 100)
-		if percent > 100 {
-			return 100
-		}
-		if percent < 0 {
-			return 0
-		}
-		return percent
-	}
+	// BatteryPercent field is already the percentage (0-100) from STM32
+	return int(t.BatteryPercent)
+}
+
+func (t *UCPTelemetry) GetPower() float64 {
+	// Power field is in watts
+	return float64(t.Power)
+}
+
+func (t *UCPTelemetry) GetCurrent() float64 {
+	// Current field contains current * 100, so divide by 100 to get actual amps
+	return float64(t.Current) / 100.0
 }
 
 // ========================================================================

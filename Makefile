@@ -17,7 +17,7 @@ GIT_HASH := $(shell git rev-parse --short HEAD 2>/dev/null || echo "no-git")
 # Build flags
 LDFLAGS := -X 'main.Version=$(VERSION)' -X 'main.BuildTime=$(BUILD_TIME)' -X 'main.GitHash=$(GIT_HASH)'
 
-.PHONY: all build build-client deploy restart logs tail status stop clean help start update
+.PHONY: all build build-client deploy update-client restart logs tail status stop clean help start update
 
 # Default target
 all: build
@@ -50,6 +50,16 @@ deploy: build build-client
 	adb push dashboard.html /data/apps/dashboard.html
 	adb push calibration.html /data/apps/calibration.html
 	@echo "✓ Deploy complete"
+
+# Update only client files (faster iteration on client changes)
+update-client: build-client
+	@echo "Connecting to device at $(DEVICE_IP)..."
+	adb connect $(DEVICE_IP)
+	@echo "Pushing web pages..."
+	adb push index.html /data/apps/index.html
+	adb push dashboard.html /data/apps/dashboard.html
+	adb push calibration.html /data/apps/calibration.html
+	@echo "✓ Client update complete - refresh browser to see changes"
 
 # Restart the web server
 restart:
@@ -110,24 +120,26 @@ help:
 	@echo "  build            - Build ARM binary"
 	@echo "  build-client     - Build client from TypeScript (client/)"
 	@echo "  deploy           - Build and deploy to device"
-	@echo "  start        - Deploy and start web server"
-	@echo "  restart      - Restart web server on device"
-	@echo "  update       - Deploy and restart (recommended)"
-	@echo "  logs         - View web server logs (snapshot)"
-	@echo "  tail         - Follow web server logs in real-time"
-	@echo "  status       - Check if server is running"
-	@echo "  stop         - Stop web server"
-	@echo "  clean        - Remove build files"
-	@echo "  test-local   - Run server locally on Mac"
-	@echo "  help         - Show this help"
+	@echo "  update-client    - Build and deploy only client files (faster)"
+	@echo "  start            - Deploy and start web server"
+	@echo "  restart          - Restart web server on device"
+	@echo "  update           - Deploy and restart (recommended)"
+	@echo "  logs             - View web server logs (snapshot)"
+	@echo "  tail             - Follow web server logs in real-time"
+	@echo "  status           - Check if server is running"
+	@echo "  stop             - Stop web server"
+	@echo "  clean            - Remove build files"
+	@echo "  test-local       - Run server locally on Mac"
+	@echo "  help             - Show this help"
 	@echo ""
 	@echo "Environment Variables:"
 	@echo "  DEVICE_IP    - Device IP address (default: $(DEVICE_IP))"
 	@echo ""
 	@echo "Examples:"
-	@echo "  make start     - Deploy and start web server"
-	@echo "  make update    - Build, deploy, and restart"
-	@echo "  make restart   - Restart web server"
-	@echo "  make logs      - View logs snapshot"
-	@echo "  make tail      - Follow logs in real-time"
-	@echo "  make status    - Check server status"
+	@echo "  make start         - Deploy and start web server"
+	@echo "  make update        - Build, deploy, and restart"
+	@echo "  make update-client - Update only HTML/CSS/JS (no restart needed)"
+	@echo "  make restart       - Restart web server"
+	@echo "  make logs          - View logs snapshot"
+	@echo "  make tail          - Follow logs in real-time"
+	@echo "  make status        - Check server status"

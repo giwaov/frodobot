@@ -304,6 +304,31 @@ func main() {
 		json.NewEncoder(w).Encode(GetRTKPresets())
 	})
 
+	// Battery debug endpoint - shows power system data
+	http.HandleFunc("/api/battery-debug", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		telemMutex.RLock()
+		telem := latestTelemetry
+		telemMutex.RUnlock()
+
+		if telem == nil {
+			http.Error(w, `{"error":"No telemetry data available"}`, http.StatusServiceUnavailable)
+			return
+		}
+
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"battery_percent_raw": telem.BatteryPercent,
+			"battery_percent":     telem.GetBatteryPercent(),
+			"voltage_raw":         telem.Voltage,
+			"voltage":             telem.GetVoltage(),
+			"current_raw":         telem.Current,
+			"current":             telem.GetCurrent(),
+			"power_raw":           telem.Power,
+			"power":               telem.GetPower(),
+		})
+	})
+
 	// Yaw offset endpoint - GET to retrieve, POST to update
 	http.HandleFunc("/api/yaw-offset", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
