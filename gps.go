@@ -12,17 +12,27 @@ import (
 	"github.com/tarm/serial"
 )
 
+// SatelliteSNR holds SNR data for a single satellite
+type SatelliteSNR struct {
+	SVPRNNumber int     `json:"prn"`       // Satellite PRN number
+	SNR         int     `json:"snr"`       // Signal-to-Noise Ratio in dBHz
+	Elevation   int     `json:"elevation"` // Elevation angle in degrees
+	Azimuth     int     `json:"azimuth"`   // Azimuth angle in degrees
+}
+
 // GPS Data
 type GPSData struct {
-	Latitude   float64
-	Longitude  float64
-	Altitude   float64
-	Satellites int
-	FixQuality int     // 0=Invalid, 1=GPS, 2=DGPS, 4=RTK Fixed, 5=RTK Float
-	HDOP       float64 // Horizontal Dilution of Precision
-	Signal     float64 // 0-100% (average SNR)
-	snrSum     float64 // Internal: sum of SNR values
-	snrCount   int     // Internal: count of satellites with SNR
+	Latitude   float64        // Latitude in decimal degrees
+	Longitude  float64        // Longitude in decimal degrees
+	Altitude   float64        // Altitude in meters
+	Satellites int            // Number of satellites in use
+	FixQuality int            // 0=Invalid, 1=GPS, 2=DGPS, 4=RTK Fixed, 5=RTK Float
+	HDOP       float64        // Horizontal Dilution of Precision
+	Signal     float64        // Signal strength 0-100% (based on avg SNR, max 50 dBHz)
+	AvgSNR     float64        // Average SNR in dBHz
+	SNRValues  []SatelliteSNR // Individual satellite SNR values
+	snrSum     float64        // Internal: sum of SNR values
+	snrCount   int            // Internal: count of satellites with SNR
 }
 
 var (
@@ -73,18 +83,27 @@ func parseGSV(sentence string, gpsData *GPSData) {
 		return
 	}
 
-	// Accumulate SNR from all visible satellites in this sentence
+	// Collect individual satellite SNR values
 	for _, satInfo := range gsv.Info {
 		if satInfo.SNR > 0 {
+			gpsData.SNRValues = append(gpsData.SNRValues, SatelliteSNR{
+				SVPRNNumber: int(satInfo.SVPRNNumber),
+				SNR:         int(satInfo.SNR),
+				Elevation:   int(satInfo.Elevation),
+				Azimuth:     int(satInfo.Azimuth),
+			})
 			gpsData.snrSum += float64(satInfo.SNR)
 			gpsData.snrCount++
 		}
 	}
 
-	// Calculate average SNR as percentage (SNR ranges 0-99 dBHz)
+	// Calculate average SNR and signal percentage
 	if gpsData.snrCount > 0 {
 		avgSNR := gpsData.snrSum / float64(gpsData.snrCount)
-		gpsData.Signal = (avgSNR / 99.0) * 100.0
+		gpsData.AvgSNR = avgSNR
+
+		// Use 50 dBHz as max for realistic percentage (typical good signals are 30-50 dBHz)
+		gpsData.Signal = (avgSNR / 50.0) * 100.0
 		if gpsData.Signal > 100 {
 			gpsData.Signal = 100
 		}
@@ -153,8 +172,14 @@ func startGPSReader(gpsData *GPSData, gpsMutex *sync.RWMutex) {
 					// Copy SNR data from tempGPS
 					if tempGPS.snrCount > 0 {
 						gpsData.Signal = tempGPS.Signal
+						gpsData.AvgSNR = tempGPS.AvgSNR
+						gpsData.SNRValues = make([]SatelliteSNR, len(tempGPS.SNRValues))
+						copy(gpsData.SNRValues, tempGPS.SNRValues)
 					}
 					gpsMutex.Unlock()
+
+					// Reset tempGPS for next GSV cycle
+					tempGPS = GPSData{}
 				}
 			}
 

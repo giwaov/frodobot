@@ -23,27 +23,30 @@ var (
 
 // SDK-compatible data structure
 type SensorData struct {
-	Battery     int         `json:"battery"`
-	SignalLevel int         `json:"signal_level"`
-	Orientation int         `json:"orientation"`
-	Roll        float64     `json:"roll"`        // Roll angle in degrees
-	Pitch       float64     `json:"pitch"`       // Pitch angle in degrees
-	Yaw         float64     `json:"yaw"`         // Yaw angle in degrees
-	Lamp        int         `json:"lamp"`
-	Speed       float64     `json:"speed"`
-	GPSSignal   float64     `json:"gps_signal"`
-	Latitude    float64     `json:"latitude"`
-	Longitude   float64     `json:"longitude"`
-	Altitude    float64     `json:"altitude"`    // GPS altitude in meters
-	Satellites  int         `json:"satellites"`  // Number of satellites
-	FixQuality  int         `json:"fix_quality"` // 0=Invalid, 1=GPS, 2=DGPS, 4=RTK Fixed, 5=RTK Float
-	HDOP        float64     `json:"hdop"`        // Horizontal Dilution of Precision
-	Vibration   float64     `json:"vibration"`
-	Timestamp   float64     `json:"timestamp"`
-	Accels      [][]float64 `json:"accels"`
-	Gyros       [][]float64 `json:"gyros"`
-	Mags        [][]float64 `json:"mags"`
-	RPMs        [][]float64 `json:"rpms"`
+	Battery     int            `json:"battery"`
+	SignalLevel int            `json:"signal_level"`
+	Orientation int            `json:"orientation"`
+	Roll        float64        `json:"roll"`               // Roll angle in degrees
+	Pitch       float64        `json:"pitch"`              // Pitch angle in degrees
+	Yaw         float64        `json:"yaw"`                // Yaw angle in degrees
+	Lamp        int            `json:"lamp"`
+	Speed       float64        `json:"speed"`
+	GPSSignal   float64        `json:"gps_signal"`         // GPS signal strength 0-100% (based on avg SNR)
+	AvgSNR      float64        `json:"avg_snr"`            // Average SNR in dBHz
+	SNRValues   []SatelliteSNR `json:"snr_values"`         // Individual satellite SNR values
+	Latitude    float64        `json:"latitude"`
+	Longitude   float64        `json:"longitude"`
+	Altitude    float64        `json:"altitude"`           // GPS altitude in meters
+	Satellites  int            `json:"satellites"`         // Number of satellites
+	FixQuality  int            `json:"fix_quality"`        // 0=Invalid, 1=GPS, 2=DGPS, 4=RTK Fixed, 5=RTK Float
+	HDOP        float64        `json:"hdop"`               // Horizontal Dilution of Precision
+	HPE         float64        `json:"hpe"`                // Horizontal Position Error in meters (HDOP * UERE)
+	Vibration   float64        `json:"vibration"`
+	Timestamp   float64        `json:"timestamp"`
+	Accels      [][]float64    `json:"accels"`
+	Gyros       [][]float64    `json:"gyros"`
+	Mags        [][]float64    `json:"mags"`
+	RPMs        [][]float64    `json:"rpms"`
 }
 
 // Stats tracking

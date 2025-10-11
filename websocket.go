@@ -10,6 +10,25 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+// getUERE returns User Equivalent Range Error based on fix quality
+// Used to convert HDOP (dimensionless) to horizontal position error in meters
+func getUERE(fixQuality int) float64 {
+	switch fixQuality {
+	case 0: // Invalid
+		return 0.0
+	case 1: // GPS fix (autonomous)
+		return 5.0 // ~5m typical UERE for GPS
+	case 2: // DGPS fix
+		return 2.0 // ~2m typical UERE for DGPS
+	case 4: // RTK Fixed
+		return 0.02 // ~2cm typical UERE for RTK fixed
+	case 5: // RTK Float
+		return 0.3 // ~30cm typical UERE for RTK float
+	default:
+		return 5.0 // Default to GPS UERE
+	}
+}
+
 // Get current sensor data (shared between HTTP and WebSocket)
 func getSensorData() (*SensorData, error) {
 	// Get latest telemetry from hardware
@@ -46,6 +65,11 @@ func getSensorData() (*SensorData, error) {
 	// (STM32 heading is available in telem.Heading for debugging if needed)
 	heading := yaw
 
+	// Calculate Horizontal Position Error (HPE) in meters
+	// HPE = HDOP × UERE (User Equivalent Range Error)
+	uere := getUERE(gps.FixQuality)
+	hpe := gps.HDOP * uere
+
 	data := &SensorData{
 		Battery:     telem.GetBatteryPercent(),
 		SignalLevel: gps.Satellites / 10,
@@ -55,13 +79,16 @@ func getSensorData() (*SensorData, error) {
 		Yaw:         heading, // Use AHRS-calculated heading from magnetometer
 		Lamp:        0,
 		Speed:       0,
-		GPSSignal:   gps.Signal,
+		GPSSignal:   gps.Signal,   // Signal strength 0-100% (based on avg SNR, max 50 dBHz)
+		AvgSNR:      gps.AvgSNR,    // Average SNR in dBHz
+		SNRValues:   gps.SNRValues, // Individual satellite SNR values
 		Latitude:    gps.Latitude,
 		Longitude:   gps.Longitude,
 		Altitude:    gps.Altitude,
 		Satellites:  gps.Satellites,
 		FixQuality:  gps.FixQuality, // 0=Invalid, 1=GPS, 2=DGPS, 4=RTK Fixed, 5=RTK Float
-		HDOP:        gps.HDOP,
+		HDOP:        gps.HDOP,       // Horizontal Dilution of Precision (dimensionless)
+		HPE:         hpe,            // Horizontal Position Error in meters
 		Vibration:   0.0,
 		Timestamp:   float64(time.Now().Unix()) + float64(time.Now().Nanosecond())/1e9,
 		Accels:      [][]float64{{ax, ay, az, float64(time.Now().Unix())}},

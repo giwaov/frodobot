@@ -269,6 +269,46 @@
                 <div class="stat-label">Satellites</div>
                 <div class="stat-value" id="satellites">--</div>
             </div>
+
+            <div class="stat-card">
+                <div class="stat-label">RTK Fix Type</div>
+                <div class="stat-value" id="fixType" style="font-size: 18px; color: #fbbf24;">GPS</div>
+                <div style="font-size: 11px; color: #a0a0a0; margin-top: 5px;">
+                    HDOP: <span id="hdop">--</span>
+                </div>
+            </div>
+
+            <div class="stat-card">
+                <div class="stat-label">Position Error</div>
+                <div class="stat-value" id="hpe">--<span class="stat-unit">m</span></div>
+                <div class="progress-bar" style="margin-top: 10px;">
+                    <div class="progress-fill" id="hpeBar" style="width: 0%"></div>
+                </div>
+                <div style="font-size: 11px; color: #a0a0a0; margin-top: 8px; text-align: center;" id="hpeDescription">
+                    Horizontal accuracy
+                </div>
+            </div>
+
+            <div class="stat-card" id="rtkStatusCard" style="display: none;">
+                <div class="stat-label">RTK Base Station</div>
+                <div style="font-size: 12px; color: #e0e0e0; margin-top: 8px;">
+                    <div style="margin-bottom: 4px;">
+                        <span style="color: #a0a0a0;">Status:</span>
+                        <span id="rtkConnected" style="color: #4ade80;">Connected</span>
+                    </div>
+                    <div style="margin-bottom: 4px;">
+                        <span style="color: #a0a0a0;">Distance:</span>
+                        <span id="rtkDistance">--</span> km
+                    </div>
+                    <div style="margin-bottom: 4px;">
+                        <span style="color: #a0a0a0;">Service:</span>
+                        <span id="rtkService">--</span>
+                    </div>
+                    <div style="font-size: 10px; color: #666; margin-top: 8px;">
+                        <span id="rtkLocation">--</span>
+                    </div>
+                </div>
+            </div>
         </div>
 
         <div class="main-view">
@@ -529,7 +569,54 @@
             document.getElementById('gpsCoords').innerHTML = `Lat: ${lat}<br>Lon: ${lon}`;
 
             // Satellites
-            document.getElementById('satellites').textContent = data.signal_level * 10 || 0;
+            document.getElementById('satellites').textContent = data.satellites || 0;
+
+            // Fix Type
+            const fixQuality = data.fix_quality || 0;
+            const fixTypes = {0: 'Invalid', 1: 'GPS', 2: 'DGPS', 4: 'RTK Fixed', 5: 'RTK Float'};
+            const fixColors = {0: '#ef4444', 1: '#fbbf24', 2: '#60a5fa', 4: '#4ade80', 5: '#22c55e'};
+            const fixType = fixTypes[fixQuality] || 'Unknown';
+            const fixTypeEl = document.getElementById('fixType');
+            fixTypeEl.textContent = fixType;
+            fixTypeEl.style.color = fixColors[fixQuality] || '#a0a0a0';
+
+            // HDOP
+            const hdop = data.hdop || 0;
+            document.getElementById('hdop').textContent = hdop.toFixed(2);
+
+            // HPE (Horizontal Position Error)
+            const hpe = data.hpe || 0;
+            const hpeEl = document.getElementById('hpe');
+            const hpeBar = document.getElementById('hpeBar');
+            const hpeDesc = document.getElementById('hpeDescription');
+
+            // Format HPE based on magnitude
+            if (hpe < 0.01) {
+                hpeEl.innerHTML = `${(hpe * 1000).toFixed(1)}<span class="stat-unit">mm</span>`;
+                hpeDesc.textContent = 'Millimeter accuracy';
+            } else if (hpe < 1.0) {
+                hpeEl.innerHTML = `${(hpe * 100).toFixed(1)}<span class="stat-unit">cm</span>`;
+                hpeDesc.textContent = 'Centimeter accuracy';
+            } else {
+                hpeEl.innerHTML = `${hpe.toFixed(2)}<span class="stat-unit">m</span>`;
+                hpeDesc.textContent = 'Meter accuracy';
+            }
+
+            // HPE progress bar (inverse - lower is better)
+            // 0-5cm = green, 5-30cm = yellow, >30cm = red
+            const hpeCm = hpe * 100;
+            let hpePercent = 0;
+            if (hpeCm < 5) {
+                hpePercent = (hpeCm / 5) * 33;
+                hpeBar.className = 'progress-fill';
+            } else if (hpeCm < 30) {
+                hpePercent = 33 + ((hpeCm - 5) / 25) * 33;
+                hpeBar.className = 'progress-fill warning';
+            } else {
+                hpePercent = 66 + Math.min((hpeCm - 30) / 70, 1) * 34;
+                hpeBar.className = 'progress-fill danger';
+            }
+            hpeBar.style.width = `${Math.min(hpePercent, 100)}%`;
 
             // IMU Data
             if (data.accels && data.accels.length > 0) {
@@ -650,6 +737,60 @@
                 console.error('Error saving yaw offset:', error);
             });
         });
+
+        // Fetch and update RTK status
+        function updateRTKStatus() {
+            fetch('/api/rtk-status')
+                .then(response => response.json())
+                .then(data => {
+                    const rtkCard = document.getElementById('rtkStatusCard');
+
+                    if (data.enabled && data.connected) {
+                        // Show RTK status card
+                        rtkCard.style.display = 'block';
+
+                        // Connection status
+                        const connectedEl = document.getElementById('rtkConnected');
+                        connectedEl.textContent = 'Connected';
+                        connectedEl.style.color = '#4ade80';
+
+                        // Base station distance
+                        if (data.base_station_found && data.base_station_dist > 0) {
+                            document.getElementById('rtkDistance').textContent = data.base_station_dist.toFixed(1);
+
+                            // Base station location
+                            const baseLatlon = `${data.base_station_lat.toFixed(4)}°N, ${Math.abs(data.base_station_lon).toFixed(4)}°W`;
+                            document.getElementById('rtkLocation').textContent = `Base: ${baseLatlon}`;
+                        }
+
+                        // Service name
+                        const serviceName = data.host.includes('geodnet') ? 'GeodNet' :
+                                          data.host.includes('rtk2go') ? 'RTK2Go' :
+                                          data.host;
+                        document.getElementById('rtkService').textContent = serviceName;
+
+                    } else if (data.enabled && !data.connected) {
+                        // Show disconnected status
+                        rtkCard.style.display = 'block';
+                        const connectedEl = document.getElementById('rtkConnected');
+                        connectedEl.textContent = 'Disconnected';
+                        connectedEl.style.color = '#ef4444';
+                        document.getElementById('rtkDistance').textContent = '--';
+                        document.getElementById('rtkLocation').textContent = data.last_error || 'Connecting...';
+                    } else {
+                        // Hide RTK card if disabled
+                        rtkCard.style.display = 'none';
+                    }
+                })
+                .catch(error => {
+                    console.error('Failed to fetch RTK status:', error);
+                });
+        }
+
+        // Update RTK status every 5 seconds
+        setInterval(updateRTKStatus, 5000);
+        // Initial fetch
+        setTimeout(updateRTKStatus, 1000);
 
         // Start connection
         connect();
