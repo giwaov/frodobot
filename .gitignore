@@ -1,3 +1,5 @@
+*.html
 client/node_modules
 webserver-arm
 webserver
+client/dist

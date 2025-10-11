@@ -52,7 +52,7 @@ frodobot.bin API → Go Webserver → WebSocket/HTTP → Dashboard
 ### 1. Build
 ```bash
 make build              # Build Go webserver for ARM
-make build-dashboard    # Build TypeScript client
+make build-client       # Build TypeScript client
 ```
 
 ### 2. Deploy
@@ -509,7 +509,7 @@ yarn dev                    # Start dev server with hot reload
 yarn build                  # Build all pages for production
 
 # Or from project root:
-make build-dashboard        # Build client (all pages)
+make build-client           # Build client (all pages)
 ```
 
 **Build Process:**
@@ -544,7 +544,7 @@ make update    # Build server + client, deploy, and restart
 **Deploy Specific Components:**
 ```bash
 make build              # Build server only
-make build-dashboard    # Build client only
+make build-client       # Build client only
 make deploy             # Deploy server + client (no rebuild)
 make restart            # Restart server on device
 ```
@@ -630,7 +630,7 @@ voltage_V = raw_value * 0.3
 ```bash
 # Building
 make build              # Build ARM binary
-make build-dashboard    # Build client (TypeScript → HTML)
+make build-client       # Build client (TypeScript → HTML)
 
 # Deployment
 make deploy             # Build and deploy to device

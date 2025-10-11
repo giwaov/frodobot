@@ -60,7 +60,7 @@ yarn build
 
 # Or use the Makefile from the parent directory
 cd ..
-make build-dashboard
+make build-client
 ```
 
 ## Technologies

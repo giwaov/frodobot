@@ -17,16 +17,16 @@ GIT_HASH := $(shell git rev-parse --short HEAD 2>/dev/null || echo "no-git")
 # Build flags
 LDFLAGS := -X 'main.Version=$(VERSION)' -X 'main.BuildTime=$(BUILD_TIME)' -X 'main.GitHash=$(GIT_HASH)'
 
-.PHONY: all build build-dashboard deploy restart logs tail status stop clean help start update
+.PHONY: all build build-client deploy restart logs tail status stop clean help start update
 
 # Default target
 all: build
 
-# Build dashboard (TypeScript -> single HTML file)
-build-dashboard:
-	@echo "Building dashboard from TypeScript..."
+# Build client (TypeScript -> single HTML files)
+build-client:
+	@echo "Building client from TypeScript..."
 	cd client && yarn build
-	@echo "✓ Dashboard built: dashboard.html"
+	@echo "✓ Client built: index.html, dashboard.html, calibration.html"
 
 # Build for ARM v7
 build:
@@ -36,7 +36,7 @@ build:
 	@echo "✓ Build complete: $(ARM_BINARY)"
 
 # Deploy to device
-deploy: build
+deploy: build build-client
 	@echo "Connecting to device at $(DEVICE_IP)..."
 	adb connect $(DEVICE_IP)
 	@echo "Pushing binary to device..."
@@ -108,7 +108,7 @@ help:
 	@echo ""
 	@echo "Targets:"
 	@echo "  build            - Build ARM binary"
-	@echo "  build-dashboard  - Build dashboard from TypeScript (client/)"
+	@echo "  build-client     - Build client from TypeScript (client/)"
 	@echo "  deploy           - Build and deploy to device"
 	@echo "  start        - Deploy and start web server"
 	@echo "  restart      - Restart web server on device"

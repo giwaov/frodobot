@@ -4,10 +4,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && npm run build:index && npm run build:dashboard && npm run build:calibration",
+    "build": "tsc && npm run build:index && npm run build:dashboard && npm run build:calibration && npm run copy",
     "build:index": "vite build --config vite.config.index.ts",
     "build:dashboard": "vite build --config vite.config.dashboard.ts",
     "build:calibration": "vite build --config vite.config.calibration.ts",
+    "copy": "cp dist/*.html ../",
     "preview": "vite preview"
   },
   "devDependencies": {
@@ -18,5 +19,6 @@
   },
   "dependencies": {
     "three": "^0.169.0"
-  }
+  },
+  "packageManager": "yarn@1.22.22+sha512.a6b2f7906b721bba3d67d4aff083df04dad64c399707841b7acf00f6b133b7ac24255f2652fa22ae3534329dc6180534e98d17432037ff6fd140556e2bb3137e"
 }
