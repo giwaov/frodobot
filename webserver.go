@@ -26,14 +26,18 @@ type SensorData struct {
 	Battery     int         `json:"battery"`
 	SignalLevel int         `json:"signal_level"`
 	Orientation int         `json:"orientation"`
-	Roll        float64     `json:"roll"`  // Roll angle in degrees
-	Pitch       float64     `json:"pitch"` // Pitch angle in degrees
-	Yaw         float64     `json:"yaw"`   // Yaw angle in degrees
+	Roll        float64     `json:"roll"`        // Roll angle in degrees
+	Pitch       float64     `json:"pitch"`       // Pitch angle in degrees
+	Yaw         float64     `json:"yaw"`         // Yaw angle in degrees
 	Lamp        int         `json:"lamp"`
 	Speed       float64     `json:"speed"`
 	GPSSignal   float64     `json:"gps_signal"`
 	Latitude    float64     `json:"latitude"`
 	Longitude   float64     `json:"longitude"`
+	Altitude    float64     `json:"altitude"`    // GPS altitude in meters
+	Satellites  int         `json:"satellites"`  // Number of satellites
+	FixQuality  int         `json:"fix_quality"` // 0=Invalid, 1=GPS, 2=DGPS, 4=RTK Fixed, 5=RTK Float
+	HDOP        float64     `json:"hdop"`        // Horizontal Dilution of Precision
 	Vibration   float64     `json:"vibration"`
 	Timestamp   float64     `json:"timestamp"`
 	Accels      [][]float64 `json:"accels"`
@@ -137,6 +141,12 @@ func main() {
 	startHardwareReader()
 	time.Sleep(time.Second * 2) // Wait for initial data
 
+	// Load RTK configuration and initialize NTRIP client
+	rtkConfig := loadRTKConfig()
+	if err := initNTRIPClient(rtkConfig); err != nil {
+		log.Printf("Warning: Failed to initialize NTRIP client: %v", err)
+	}
+
 	// Dashboard endpoint
 	http.HandleFunc("/dashboard", func(w http.ResponseWriter, r *http.Request) {
 		// Try local path first, then deployed path
@@ -208,6 +218,87 @@ func main() {
 
 		// Serve the raw JSON
 		w.Write(data)
+	})
+
+	// RTK configuration endpoint - GET to retrieve, POST to update
+	http.HandleFunc("/api/rtk-config", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		switch r.Method {
+		case "GET":
+			// Return current RTK configuration
+			ntripClientMutex.Lock()
+			var config *RTKConfig
+			if ntripClient != nil {
+				ntripClient.configMutex.RLock()
+				configCopy := *ntripClient.config
+				ntripClient.configMutex.RUnlock()
+				config = &configCopy
+			} else {
+				config = loadRTKConfig()
+			}
+			ntripClientMutex.Unlock()
+
+			json.NewEncoder(w).Encode(config)
+
+		case "POST":
+			// Update RTK configuration
+			var newConfig RTKConfig
+			if err := json.NewDecoder(r.Body).Decode(&newConfig); err != nil {
+				http.Error(w, fmt.Sprintf(`{"error":"Invalid request: %v"}`, err), http.StatusBadRequest)
+				return
+			}
+
+			// Save configuration to file
+			if err := saveRTKConfig(&newConfig); err != nil {
+				http.Error(w, fmt.Sprintf(`{"error":"Failed to save RTK config: %v"}`, err), http.StatusInternalServerError)
+				return
+			}
+
+			// Update running NTRIP client
+			ntripClientMutex.Lock()
+			if ntripClient != nil {
+				if err := ntripClient.UpdateConfig(&newConfig); err != nil {
+					ntripClientMutex.Unlock()
+					http.Error(w, fmt.Sprintf(`{"error":"Failed to update NTRIP client: %v"}`, err), http.StatusInternalServerError)
+					return
+				}
+			}
+			ntripClientMutex.Unlock()
+
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"success": true,
+				"config":  newConfig,
+			})
+
+		default:
+			http.Error(w, `{"error":"Method not allowed"}`, http.StatusMethodNotAllowed)
+		}
+	})
+
+	// RTK status endpoint
+	http.HandleFunc("/api/rtk-status", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		ntripClientMutex.Lock()
+		var status NTRIPStatus
+		if ntripClient != nil {
+			status = ntripClient.GetStatus()
+		} else {
+			status = NTRIPStatus{
+				Enabled:   false,
+				Connected: false,
+			}
+		}
+		ntripClientMutex.Unlock()
+
+		json.NewEncoder(w).Encode(status)
+	})
+
+	// RTK presets endpoint
+	http.HandleFunc("/api/rtk-presets", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(GetRTKPresets())
 	})
 
 	// Yaw offset endpoint - GET to retrieve, POST to update

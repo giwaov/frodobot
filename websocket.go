@@ -58,6 +58,10 @@ func getSensorData() (*SensorData, error) {
 		GPSSignal:   gps.Signal,
 		Latitude:    gps.Latitude,
 		Longitude:   gps.Longitude,
+		Altitude:    gps.Altitude,
+		Satellites:  gps.Satellites,
+		FixQuality:  gps.FixQuality, // 0=Invalid, 1=GPS, 2=DGPS, 4=RTK Fixed, 5=RTK Float
+		HDOP:        gps.HDOP,
 		Vibration:   0.0,
 		Timestamp:   float64(time.Now().Unix()) + float64(time.Now().Nanosecond())/1e9,
 		Accels:      [][]float64{{ax, ay, az, float64(time.Now().Unix())}},
