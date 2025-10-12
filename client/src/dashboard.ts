@@ -9,6 +9,7 @@ import './styles.css';
 class Dashboard {
   private viewManager: ViewManager;
   private threeView: ThreeView;
+  private mapView: MapView;
   private wsConnection: WebSocketConnection;
   private ui: DashboardUI;
   private yawOffset = 0;
@@ -24,8 +25,11 @@ class Dashboard {
 
     // Initialize map view
     const mapContainer = document.getElementById('mapView') as HTMLElement;
-    const mapView = new MapView(mapContainer);
-    this.viewManager.registerView('map', mapView);
+    this.mapView = new MapView(mapContainer);
+    this.viewManager.registerView('map', this.mapView);
+
+    // Expose for debugging
+    (window as any).dashboard = this;
 
     // Set default view
     this.viewManager.switchToView('3d');
