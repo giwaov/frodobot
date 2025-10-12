@@ -24,6 +24,8 @@ export interface SensorData {
   fix_quality: number;
   hdop: number;
   hpe: number;
+  gps_heading: number;
+  gps_speed: number;
   vibration: number;
   timestamp: number;
   accels: number[][];

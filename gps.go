@@ -31,6 +31,8 @@ type GPSData struct {
 	Signal     float64        // Signal strength 0-100% (based on avg SNR, max 50 dBHz)
 	AvgSNR     float64        // Average SNR in dBHz
 	SNRValues  []SatelliteSNR // Individual satellite SNR values
+	Heading    float64        // GPS heading/Course Over Ground in degrees (0-360, only valid when moving)
+	Speed      float64        // GPS speed in meters/second
 	snrSum     float64        // Internal: sum of SNR values
 	snrCount   int            // Internal: count of satellites with SNR
 }
@@ -110,6 +112,25 @@ func parseGSV(sentence string, gpsData *GPSData) {
 	}
 }
 
+// Parse NMEA RMC sentence for heading and speed using go-nmea library
+func parseRMC(sentence string, gpsData *GPSData) {
+	s, err := nmea.Parse(sentence)
+	if err != nil {
+		return
+	}
+
+	rmc, ok := s.(nmea.RMC)
+	if !ok {
+		return
+	}
+
+	// Only update if we have valid data
+	if rmc.Validity == "A" { // A = valid, V = invalid
+		gpsData.Heading = rmc.Course   // Course Over Ground in degrees
+		gpsData.Speed = rmc.Speed * 0.514444 // Convert knots to m/s
+	}
+}
+
 // getGPSSerialPort returns the shared GPS serial port, opening it if needed
 func getGPSSerialPort() (*serial.Port, error) {
 	gpsSerialPortMutex.Lock()
@@ -176,11 +197,19 @@ func startGPSReader(gpsData *GPSData, gpsMutex *sync.RWMutex) {
 						gpsData.SNRValues = make([]SatelliteSNR, len(tempGPS.SNRValues))
 						copy(gpsData.SNRValues, tempGPS.SNRValues)
 					}
+					// Copy heading and speed from tempGPS
+					gpsData.Heading = tempGPS.Heading
+					gpsData.Speed = tempGPS.Speed
 					gpsMutex.Unlock()
 
 					// Reset tempGPS for next GSV cycle
 					tempGPS = GPSData{}
 				}
+			}
+
+			// Parse RMC for heading and speed (handles both GNRMC and GPRMC)
+			if strings.Contains(line, "RMC") {
+				parseRMC(line, &tempGPS)
 			}
 
 			// Parse GSV for signal quality (SNR)

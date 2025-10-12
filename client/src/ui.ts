@@ -24,6 +24,9 @@ export class DashboardUI {
     // HPE (Horizontal Position Error)
     this.updateHPE(data.hpe);
 
+    // GPS Heading and Speed
+    this.updateGPSHeading(data.gps_heading, data.gps_speed);
+
     // Orientation
     this.updateOrientation(data.roll, data.pitch, data.yaw);
 
@@ -125,6 +128,17 @@ export class DashboardUI {
       hpeBar.className = 'progress-fill danger';
     }
     hpeBar.style.width = `${Math.min(hpePercent, 100)}%`;
+  }
+
+  private updateGPSHeading(heading: number, speed: number): void {
+    // GPS heading (only accurate when moving)
+    const headingStr = heading > 0 ? heading.toFixed(1) + '°' : '--';
+    this.updateElement('gpsHeading', headingStr);
+
+    // GPS speed (in m/s, convert to km/h for display)
+    const speedKmh = speed * 3.6;
+    const speedStr = speed > 0.1 ? speedKmh.toFixed(1) + ' km/h' : '--';
+    this.updateElement('gpsSpeed', speedStr);
   }
 
   private updateOrientation(roll: number, pitch: number, yaw: number): void {

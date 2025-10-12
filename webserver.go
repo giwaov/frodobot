@@ -41,6 +41,8 @@ type SensorData struct {
 	FixQuality  int            `json:"fix_quality"`        // 0=Invalid, 1=GPS, 2=DGPS, 4=RTK Fixed, 5=RTK Float
 	HDOP        float64        `json:"hdop"`               // Horizontal Dilution of Precision
 	HPE         float64        `json:"hpe"`                // Horizontal Position Error in meters (HDOP * UERE)
+	GPSHeading  float64        `json:"gps_heading"`        // GPS Course Over Ground in degrees (0-360, only valid when moving)
+	GPSSpeed    float64        `json:"gps_speed"`          // GPS ground speed in meters/second
 	Vibration   float64        `json:"vibration"`
 	Timestamp   float64        `json:"timestamp"`
 	Accels      [][]float64    `json:"accels"`

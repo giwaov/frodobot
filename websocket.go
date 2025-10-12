@@ -91,6 +91,8 @@ func getSensorData() (*SensorData, error) {
 		FixQuality:  gps.FixQuality, // 0=Invalid, 1=GPS, 2=DGPS, 4=RTK Fixed, 5=RTK Float
 		HDOP:        gps.HDOP,       // Horizontal Dilution of Precision (dimensionless)
 		HPE:         hpe,            // Horizontal Position Error in meters
+		GPSHeading:  gps.Heading,    // GPS Course Over Ground in degrees (0-360, only valid when moving)
+		GPSSpeed:    gps.Speed,      // GPS ground speed in meters/second
 		Vibration:   0.0,
 		Timestamp:   float64(time.Now().Unix()) + float64(time.Now().Nanosecond())/1e9,
 		Accels:      [][]float64{{ax, ay, az, float64(time.Now().Unix())}},
