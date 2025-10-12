@@ -285,6 +285,28 @@ class Dashboard {
     console.log(`Motor command: speed=${speed}, angular=${angular}`);
   }
 
+  private playRecordedAudio(audioURL: string): void {
+    // Show the audio player container
+    const resultDiv = document.getElementById('micTestResult');
+    const audioElement = document.getElementById('micTestAudio') as HTMLAudioElement;
+
+    if (resultDiv && audioElement) {
+      // Set audio source to the recording URL
+      audioElement.src = audioURL;
+      audioElement.load();
+
+      // Show the result container
+      resultDiv.style.display = 'block';
+
+      // Auto-play the recording
+      audioElement.play().catch((err) => {
+        console.error('Error playing audio:', err);
+      });
+
+      console.log('Playing recorded audio from:', audioURL);
+    }
+  }
+
   private setupLightsAndAudio(): void {
     // Lights ON button
     const lightsOnBtn = document.getElementById('lightsOn');
@@ -308,8 +330,12 @@ class Dashboard {
     const testMicBtn = document.getElementById('testMic');
     if (testMicBtn) {
       testMicBtn.addEventListener('click', () => {
-        this.wsConnection.sendCommand('test_mic', {});
         console.log('Test microphone command sent');
+        this.wsConnection.sendCommand('test_mic', {}, (response) => {
+          if (response.success && response.data && response.data.audioURL) {
+            this.playRecordedAudio(response.data.audioURL);
+          }
+        });
       });
     }
 

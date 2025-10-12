@@ -94,9 +94,10 @@ type MagWriteCommand struct {
 }
 
 type CommandResponse struct {
-	Success bool   `json:"success"`
-	Message string `json:"message,omitempty"`
-	Error   string `json:"error,omitempty"`
+	Success bool                   `json:"success"`
+	Message string                 `json:"message,omitempty"`
+	Error   string                 `json:"error,omitempty"`
+	Data    map[string]interface{} `json:"data,omitempty"`
 }
 
 // Global state
@@ -385,6 +386,9 @@ func main() {
 			http.Error(w, `{"error":"Method not allowed"}`, http.StatusMethodNotAllowed)
 		}
 	})
+
+	// Static file serving for audio recordings
+	http.Handle("/recordings/", http.StripPrefix("/recordings/", http.FileServer(http.Dir("/data/recordings"))))
 
 	// Root handler - only for home page
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

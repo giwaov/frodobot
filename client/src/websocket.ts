@@ -7,6 +7,7 @@ export class WebSocketConnection {
   private currentHz: number;
   private onDataCallback: (data: SensorData) => void;
   private onStatusCallback: (connected: boolean) => void;
+  private commandCallbacks: Map<string, (response: any) => void> = new Map();
 
   constructor(
     hz: number,
@@ -49,11 +50,26 @@ export class WebSocketConnection {
 
       // Check if this is a command response (has success/error fields)
       if ('success' in data || 'error' in data) {
-        // Command response - log it but don't pass to data callback
+        // Command response - log it
         if (data.success) {
           console.log('✓ Command response:', data.message || 'Success');
         } else {
           console.error('✗ Command failed:', data.error || 'Unknown error');
+        }
+
+        // Check for command-specific callbacks
+        if (data.message && data.message.includes('Microphone')) {
+          const callback = this.commandCallbacks.get('test_mic');
+          if (callback) {
+            callback(data);
+            this.commandCallbacks.delete('test_mic');
+          }
+        } else if (data.message && data.message.includes('Speaker')) {
+          const callback = this.commandCallbacks.get('test_speaker');
+          if (callback) {
+            callback(data);
+            this.commandCallbacks.delete('test_speaker');
+          }
         }
         return;
       }
@@ -103,7 +119,7 @@ export class WebSocketConnection {
     setTimeout(() => this.connect(), 100);
   }
 
-  public sendCommand(type: string, data: any = {}): void {
+  public sendCommand(type: string, data: any = {}, callback?: (response: any) => void): void {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       console.error('WebSocket not connected, cannot send command');
       return;
@@ -113,6 +129,11 @@ export class WebSocketConnection {
       type: type,
       data: data
     };
+
+    // Store callback if provided
+    if (callback) {
+      this.commandCallbacks.set(type, callback);
+    }
 
     try {
       this.ws.send(JSON.stringify(command));

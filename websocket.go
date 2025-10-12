@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
+	"os/exec"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -152,10 +154,24 @@ func processCommand(cmd *Command) CommandResponse {
 		return CommandResponse{Success: true, Message: fmt.Sprintf("Lights turned %s", lightsCmd.State)}
 
 	case "test_mic":
-		return CommandResponse{Success: false, Error: "Microphone test not yet implemented"}
+		// Run microphone test and return URL to recording
+		audioURL, err := runMicTest()
+		if err != nil {
+			return CommandResponse{Success: false, Error: fmt.Sprintf("Microphone test failed: %v", err)}
+		}
+		return CommandResponse{
+			Success: true,
+			Message: "Microphone test completed",
+			Data:    map[string]interface{}{"audioURL": audioURL},
+		}
 
 	case "test_speaker":
-		return CommandResponse{Success: false, Error: "Speaker test not yet implemented"}
+		// Run speaker test
+		err := runSpeakerTest()
+		if err != nil {
+			return CommandResponse{Success: false, Error: fmt.Sprintf("Speaker test failed: %v", err)}
+		}
+		return CommandResponse{Success: true, Message: "Speaker test completed - you should have heard a 1000 Hz beep"}
 
 	case "keepalive":
 		serialPortMutex.Lock()
@@ -402,4 +418,43 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+// runMicTest executes the microphone test utility and returns a URL to the recording
+func runMicTest() (string, error) {
+	// Create recordings directory if it doesn't exist
+	recordingsDir := "/data/recordings"
+	if err := os.MkdirAll(recordingsDir, 0755); err != nil {
+		return "", fmt.Errorf("failed to create recordings directory: %v", err)
+	}
+
+	// Generate filename with timestamp
+	timestamp := time.Now().Format("20060102_150405")
+	outputPath := fmt.Sprintf("%s/mic_test_%s.wav", recordingsDir, timestamp)
+
+	// Run test_mic binary with custom output path
+	cmd := exec.Command("/tmp/test_mic", "-o", outputPath)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("test_mic failed: %v, output: %s", err, string(output))
+	}
+
+	log.Printf("Microphone test output: %s", string(output))
+
+	// Return URL path (relative to web server)
+	filename := fmt.Sprintf("mic_test_%s.wav", timestamp)
+	return fmt.Sprintf("/recordings/%s", filename), nil
+}
+
+// runSpeakerTest executes the speaker test utility
+func runSpeakerTest() error {
+	// Run test_speaker binary
+	cmd := exec.Command("/tmp/test_speaker")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("test_speaker failed: %v, output: %s", err, string(output))
+	}
+
+	log.Printf("Speaker test output: %s", string(output))
+	return nil
 }
