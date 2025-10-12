@@ -348,3 +348,32 @@ body {
   padding: 2px 5px 1px !important;
   text-shadow: 1px 1px 1px rgba(0, 0, 0, 0.5) !important;
 }
+
+/* Motor control buttons */
+.motor-btn {
+  padding: 10px;
+  border: none;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
+}
+
+.motor-btn:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.4);
+}
+
+.motor-btn:active {
+  transform: translateY(0);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
+}
+
+.motor-btn.motor-stop {
+  background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+  grid-column: span 2;
+}

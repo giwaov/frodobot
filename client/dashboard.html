@@ -179,6 +179,30 @@
                     </div>
                 </div>
             </div>
+
+            <div class="stat-card">
+                <div class="stat-label">Motor Control Test</div>
+                <div style="padding: 10px 0;">
+                    <div class="control-group" style="margin-bottom: 15px;">
+                        <label>Speed (-100 to 100)</label>
+                        <input type="range" id="motorSpeedSlider" min="-100" max="100" value="0" step="5">
+                        <div class="hz-display"><span id="motorSpeedValue">0</span></div>
+                    </div>
+                    <div class="control-group" style="margin-bottom: 15px;">
+                        <label>Angular (-100 to 100)</label>
+                        <input type="range" id="motorAngularSlider" min="-100" max="100" value="0" step="5">
+                        <div class="hz-display"><span id="motorAngularValue">0</span></div>
+                    </div>
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 15px;">
+                        <button class="motor-btn" id="motorForward">Forward</button>
+                        <button class="motor-btn" id="motorBackward">Backward</button>
+                        <button class="motor-btn" id="motorLeft">Turn Left</button>
+                        <button class="motor-btn" id="motorRight">Turn Right</button>
+                        <button class="motor-btn motor-stop" id="motorStop">STOP</button>
+                        <button class="motor-btn" id="motorSend">Send</button>
+                    </div>
+                </div>
+            </div>
         </div>
     </div>
 

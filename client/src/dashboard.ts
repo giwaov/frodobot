@@ -50,6 +50,9 @@ class Dashboard {
     // Setup controls
     this.setupControls();
 
+    // Setup motor controls
+    this.setupMotorControls();
+
     // Load yaw offset from server
     this.loadYawOffset();
 
@@ -178,6 +181,105 @@ class Dashboard {
     } catch (error) {
       console.error('Failed to fetch RTK status:', error);
     }
+  }
+
+  private setupMotorControls(): void {
+    // Get slider elements
+    const speedSlider = document.getElementById('motorSpeedSlider') as HTMLInputElement;
+    const speedValue = document.getElementById('motorSpeedValue');
+    const angularSlider = document.getElementById('motorAngularSlider') as HTMLInputElement;
+    const angularValue = document.getElementById('motorAngularValue');
+
+    // Update speed value display
+    if (speedSlider && speedValue) {
+      speedSlider.addEventListener('input', (e) => {
+        const target = e.target as HTMLInputElement;
+        speedValue.textContent = target.value;
+      });
+    }
+
+    // Update angular value display
+    if (angularSlider && angularValue) {
+      angularSlider.addEventListener('input', (e) => {
+        const target = e.target as HTMLInputElement;
+        angularValue.textContent = target.value;
+      });
+    }
+
+    // Send button
+    const sendBtn = document.getElementById('motorSend');
+    if (sendBtn) {
+      sendBtn.addEventListener('click', () => {
+        const speed = parseInt(speedSlider.value);
+        const angular = parseInt(angularSlider.value);
+        this.sendMotorCommand(speed, angular);
+      });
+    }
+
+    // Forward button
+    const forwardBtn = document.getElementById('motorForward');
+    if (forwardBtn) {
+      forwardBtn.addEventListener('click', () => {
+        this.sendMotorCommand(30, 0);
+        speedSlider.value = '30';
+        angularSlider.value = '0';
+        if (speedValue) speedValue.textContent = '30';
+        if (angularValue) angularValue.textContent = '0';
+      });
+    }
+
+    // Backward button
+    const backwardBtn = document.getElementById('motorBackward');
+    if (backwardBtn) {
+      backwardBtn.addEventListener('click', () => {
+        this.sendMotorCommand(-30, 0);
+        speedSlider.value = '-30';
+        angularSlider.value = '0';
+        if (speedValue) speedValue.textContent = '-30';
+        if (angularValue) angularValue.textContent = '0';
+      });
+    }
+
+    // Turn left button
+    const leftBtn = document.getElementById('motorLeft');
+    if (leftBtn) {
+      leftBtn.addEventListener('click', () => {
+        this.sendMotorCommand(0, -30);
+        speedSlider.value = '0';
+        angularSlider.value = '-30';
+        if (speedValue) speedValue.textContent = '0';
+        if (angularValue) angularValue.textContent = '-30';
+      });
+    }
+
+    // Turn right button
+    const rightBtn = document.getElementById('motorRight');
+    if (rightBtn) {
+      rightBtn.addEventListener('click', () => {
+        this.sendMotorCommand(0, 30);
+        speedSlider.value = '0';
+        angularSlider.value = '30';
+        if (speedValue) speedValue.textContent = '0';
+        if (angularValue) angularValue.textContent = '30';
+      });
+    }
+
+    // Stop button
+    const stopBtn = document.getElementById('motorStop');
+    if (stopBtn) {
+      stopBtn.addEventListener('click', () => {
+        this.sendMotorCommand(0, 0);
+        speedSlider.value = '0';
+        angularSlider.value = '0';
+        if (speedValue) speedValue.textContent = '0';
+        if (angularValue) angularValue.textContent = '0';
+      });
+    }
+  }
+
+  private sendMotorCommand(speed: number, angular: number): void {
+    this.wsConnection.sendCommand('motor', { speed, angular });
+    console.log(`Motor command: speed=${speed}, angular=${angular}`);
   }
 }
 

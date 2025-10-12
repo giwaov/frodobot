@@ -89,4 +89,23 @@ export class WebSocketConnection {
     this.disconnect();
     setTimeout(() => this.connect(), 100);
   }
+
+  public sendCommand(type: string, data: any = {}): void {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      console.error('WebSocket not connected, cannot send command');
+      return;
+    }
+
+    const command = {
+      type: type,
+      data: data
+    };
+
+    try {
+      this.ws.send(JSON.stringify(command));
+      console.log('Sent command:', type, data);
+    } catch (error) {
+      console.error('Failed to send command:', error);
+    }
+  }
 }
