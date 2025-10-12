@@ -122,12 +122,40 @@ func processCommand(cmd *Command) CommandResponse {
 			return CommandResponse{Success: false, Error: fmt.Sprintf("Invalid motor command data: %v", err)}
 		}
 		serialPortMutex.Lock()
-		err = WriteMotorControl(port, motorCmd.Speed, motorCmd.Angular)
+		err = WriteMotorControl(port, motorCmd.Speed, motorCmd.Angular, motorCmd.FrontLED, motorCmd.BackLED)
 		serialPortMutex.Unlock()
 		if err != nil {
 			return CommandResponse{Success: false, Error: fmt.Sprintf("Failed to send motor command: %v", err)}
 		}
-		return CommandResponse{Success: true, Message: fmt.Sprintf("Motor command sent: speed=%d, angular=%d", motorCmd.Speed, motorCmd.Angular)}
+		return CommandResponse{Success: true, Message: fmt.Sprintf("Motor command sent: speed=%d, angular=%d, front_led=%d, back_led=%d", motorCmd.Speed, motorCmd.Angular, motorCmd.FrontLED, motorCmd.BackLED)}
+
+	case "lights":
+		var lightsCmd LightsCommand
+		if err := json.Unmarshal(cmd.Data, &lightsCmd); err != nil {
+			return CommandResponse{Success: false, Error: fmt.Sprintf("Invalid lights command data: %v", err)}
+		}
+		var brightness int16
+		if lightsCmd.State == "on" {
+			brightness = 100
+		} else if lightsCmd.State == "off" {
+			brightness = 0
+		} else {
+			return CommandResponse{Success: false, Error: fmt.Sprintf("Invalid lights state: %s (must be 'on' or 'off')", lightsCmd.State)}
+		}
+		// Send motor command with speed=0, angular=0, but with LED brightness
+		serialPortMutex.Lock()
+		err = WriteMotorControl(port, 0, 0, brightness, brightness)
+		serialPortMutex.Unlock()
+		if err != nil {
+			return CommandResponse{Success: false, Error: fmt.Sprintf("Failed to send lights command: %v", err)}
+		}
+		return CommandResponse{Success: true, Message: fmt.Sprintf("Lights turned %s", lightsCmd.State)}
+
+	case "test_mic":
+		return CommandResponse{Success: false, Error: "Microphone test not yet implemented"}
+
+	case "test_speaker":
+		return CommandResponse{Success: false, Error: "Speaker test not yet implemented"}
 
 	case "keepalive":
 		serialPortMutex.Lock()

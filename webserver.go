@@ -64,8 +64,14 @@ type Command struct {
 }
 
 type MotorCommand struct {
-	Speed   int16 `json:"speed"`   // Linear speed (-100 to 100)
-	Angular int16 `json:"angular"` // Angular velocity (-100 to 100)
+	Speed    int16 `json:"speed"`     // Linear speed (-100 to 100)
+	Angular  int16 `json:"angular"`   // Angular velocity (-100 to 100)
+	FrontLED int16 `json:"front_led"` // Front LED brightness (0-100)
+	BackLED  int16 `json:"back_led"`  // Back LED brightness (0-100)
+}
+
+type LightsCommand struct {
+	State string `json:"state"` // "on" or "off"
 }
 
 type CalibrationCommand struct {

@@ -506,12 +506,12 @@ func writeUCPPacket(port io.Writer, commandID uint8, payload []byte) error {
 }
 
 // WriteMotorControl sends a motor control command (ID 0x02)
-func WriteMotorControl(port io.Writer, speed, angular int16) error {
+func WriteMotorControl(port io.Writer, speed, angular, frontLED, backLED int16) error {
 	cmd := UCPMotorControl{
 		Speed:    speed,
 		Angular:  angular,
-		FrontLED: 0,
-		BackLED:  0,
+		FrontLED: frontLED,
+		BackLED:  backLED,
 		Version:  0,
 		Reserve1: 0,
 		Reserve2: 0,

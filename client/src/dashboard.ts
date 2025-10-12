@@ -53,6 +53,9 @@ class Dashboard {
     // Setup motor controls
     this.setupMotorControls();
 
+    // Setup lights and audio controls
+    this.setupLightsAndAudio();
+
     // Load yaw offset from server
     this.loadYawOffset();
 
@@ -280,6 +283,44 @@ class Dashboard {
   private sendMotorCommand(speed: number, angular: number): void {
     this.wsConnection.sendCommand('motor', { speed, angular });
     console.log(`Motor command: speed=${speed}, angular=${angular}`);
+  }
+
+  private setupLightsAndAudio(): void {
+    // Lights ON button
+    const lightsOnBtn = document.getElementById('lightsOn');
+    if (lightsOnBtn) {
+      lightsOnBtn.addEventListener('click', () => {
+        this.wsConnection.sendCommand('lights', { state: 'on' });
+        console.log('Lights ON command sent');
+      });
+    }
+
+    // Lights OFF button
+    const lightsOffBtn = document.getElementById('lightsOff');
+    if (lightsOffBtn) {
+      lightsOffBtn.addEventListener('click', () => {
+        this.wsConnection.sendCommand('lights', { state: 'off' });
+        console.log('Lights OFF command sent');
+      });
+    }
+
+    // Test Mic button
+    const testMicBtn = document.getElementById('testMic');
+    if (testMicBtn) {
+      testMicBtn.addEventListener('click', () => {
+        this.wsConnection.sendCommand('test_mic', {});
+        console.log('Test microphone command sent');
+      });
+    }
+
+    // Test Speaker button
+    const testSpeakerBtn = document.getElementById('testSpeaker');
+    if (testSpeakerBtn) {
+      testSpeakerBtn.addEventListener('click', () => {
+        this.wsConnection.sendCommand('test_speaker', {});
+        console.log('Test speaker command sent');
+      });
+    }
   }
 }
 

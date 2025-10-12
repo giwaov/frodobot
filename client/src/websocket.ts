@@ -45,8 +45,21 @@ export class WebSocketConnection {
     };
 
     this.ws.onmessage = (event) => {
-      const data: SensorData = JSON.parse(event.data);
-      this.onDataCallback(data);
+      const data = JSON.parse(event.data);
+
+      // Check if this is a command response (has success/error fields)
+      if ('success' in data || 'error' in data) {
+        // Command response - log it but don't pass to data callback
+        if (data.success) {
+          console.log('✓ Command response:', data.message || 'Success');
+        } else {
+          console.error('✗ Command failed:', data.error || 'Unknown error');
+        }
+        return;
+      }
+
+      // Regular sensor data - pass to callback
+      this.onDataCallback(data as SensorData);
     };
 
     this.ws.onerror = (error) => {
