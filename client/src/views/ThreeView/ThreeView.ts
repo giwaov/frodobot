@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { View } from '../View';
 import { SensorData } from '../../types';
 
@@ -9,6 +10,7 @@ export class ThreeView implements View {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private renderer: THREE.WebGLRenderer;
+  private controls: OrbitControls;
   private roverGroup: THREE.Group;
   private headingArrow: THREE.Group;
   private canvas: HTMLCanvasElement;
@@ -38,6 +40,15 @@ export class ThreeView implements View {
     this.renderer.setSize(canvas.clientWidth, canvas.clientHeight);
     this.renderer.shadowMap.enabled = true;
 
+    // OrbitControls setup
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.05;
+    this.controls.screenSpacePanning = false;
+    this.controls.minDistance = 2;
+    this.controls.maxDistance = 10;
+    this.controls.maxPolarAngle = Math.PI / 2;
+
     // Lighting
     const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
     this.scene.add(ambientLight);
@@ -66,10 +77,11 @@ export class ThreeView implements View {
   private createRover(): THREE.Group {
     const roverGroup = new THREE.Group();
 
-    // Rover body
-    const bodyGeometry = new THREE.BoxGeometry(1.5, 0.3, 1);
+    // Rover body - make it longer (Z) than wide (X)
+    const bodyGeometry = new THREE.BoxGeometry(1.0, 0.3, 1.5);
     const bodyMaterial = new THREE.MeshStandardMaterial({ color: 0x667eea });
     const body = new THREE.Mesh(bodyGeometry, bodyMaterial);
+    body.rotation.y = Math.PI / 2; // Rotate 90 degrees
     body.castShadow = true;
     roverGroup.add(body);
 
@@ -77,16 +89,18 @@ export class ThreeView implements View {
     const wheelGeometry = new THREE.CylinderGeometry(0.15, 0.15, 0.1, 16);
     const wheelMaterial = new THREE.MeshStandardMaterial({ color: 0x333333 });
 
+    // Position wheels closer to body (body rotated 90°, effectively 1.5 in X, 1.0 in Z)
+    // Body edges after rotation: X = ±0.75, Z = ±0.5
     const wheelPositions: [number, number, number][] = [
-      [-0.6, -0.15, -0.4],
-      [0.6, -0.15, -0.4],
-      [-0.6, -0.15, 0.4],
-      [0.6, -0.15, 0.4],
+      [-0.65, -0.15, -0.7],  // Front left
+      [0.65, -0.15, -0.7],   // Front right
+      [-0.65, -0.15, 0.7],   // Back left
+      [0.65, -0.15, 0.7],    // Back right
     ];
 
     wheelPositions.forEach((pos) => {
       const wheel = new THREE.Mesh(wheelGeometry, wheelMaterial);
-      wheel.rotation.z = Math.PI / 2;
+      wheel.rotation.x = Math.PI / 2; // Rotate around X axis to face forward/back
       wheel.position.set(...pos);
       wheel.castShadow = true;
       roverGroup.add(wheel);
@@ -119,6 +133,7 @@ export class ThreeView implements View {
   private animate = (): void => {
     if (!this.isActive) return;
     this.animationId = requestAnimationFrame(this.animate);
+    this.controls.update();
     this.renderer.render(this.scene, this.camera);
   };
 
