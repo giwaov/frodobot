@@ -27,6 +27,15 @@ export class DashboardUI {
     // GPS Heading and Speed
     this.updateGPSHeading(data.gps_heading, data.gps_speed);
 
+    // Odometry
+    this.updateOdometry(
+      data.odom_x,
+      data.odom_y,
+      data.odom_theta_deg,
+      data.odom_linear_vel,
+      data.odom_angular_vel
+    );
+
     // Orientation
     this.updateOrientation(data.roll, data.pitch, data.yaw);
 
@@ -139,6 +148,24 @@ export class DashboardUI {
     const speedKmh = speed * 3.6;
     const speedStr = speed > 0.1 ? speedKmh.toFixed(1) + ' km/h' : '--';
     this.updateElement('gpsSpeed', speedStr);
+  }
+
+  private updateOdometry(
+    x: number,
+    y: number,
+    thetaDeg: number,
+    linearVel: number,
+    angularVel: number
+  ): void {
+    // Position
+    this.updateElement('odomX', x.toFixed(2) + ' m');
+    this.updateElement('odomY', y.toFixed(2) + ' m');
+    this.updateElement('odomTheta', thetaDeg.toFixed(1) + '°');
+
+    // Velocities
+    const linearVelKmh = linearVel * 3.6; // Convert m/s to km/h
+    this.updateElement('odomLinearVel', linearVelKmh.toFixed(2) + ' km/h');
+    this.updateElement('odomAngularVel', angularVel.toFixed(2) + ' rad/s');
   }
 
   private updateOrientation(roll: number, pitch: number, yaw: number): void {

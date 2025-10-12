@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"frodobot-server/control"
 )
 
 // Version information (set via build flags)
@@ -49,6 +50,13 @@ type SensorData struct {
 	Gyros       [][]float64    `json:"gyros"`
 	Mags        [][]float64    `json:"mags"`
 	RPMs        [][]float64    `json:"rpms"`
+	// Odometry fields
+	OdomX          float64 `json:"odom_x"`           // Odometry X position in meters
+	OdomY          float64 `json:"odom_y"`           // Odometry Y position in meters
+	OdomTheta      float64 `json:"odom_theta"`       // Odometry heading in radians
+	OdomThetaDeg   float64 `json:"odom_theta_deg"`   // Odometry heading in degrees
+	OdomLinearVel  float64 `json:"odom_linear_vel"`  // Odometry linear velocity in m/s
+	OdomAngularVel float64 `json:"odom_angular_vel"` // Odometry angular velocity in rad/s
 }
 
 // Stats tracking
@@ -114,6 +122,7 @@ var (
 	currentGPS           GPSData
 	gpsMutex             sync.RWMutex
 	ahrsFilter           *MadgwickFilter
+	wheelOdometry        *control.WheelOdometry // Wheel odometry estimator
 	currentStats         Stats
 	statsMutex           sync.RWMutex
 	yawOffset            int // Yaw offset in degrees
@@ -149,6 +158,12 @@ func main() {
 	if debugMode {
 		log.Println("DEBUG MODE: Real-time orientation data will be printed to console")
 	}
+
+	// Initialize wheel odometry BEFORE starting hardware reader
+	// Wheel radius: 0.065m (130mm diameter wheels)
+	// Wheelbase: 0.4m (distance between left and right wheels)
+	wheelOdometry = control.NewWheelOdometry(0.065, 0.4)
+	log.Println("Wheel odometry initialized (radius=0.065m, wheelbase=0.4m)")
 
 	startHardwareReader()
 	time.Sleep(time.Second * 2) // Wait for initial data
@@ -391,6 +406,19 @@ func main() {
 
 	// Static file serving for audio recordings
 	http.Handle("/recordings/", http.StripPrefix("/recordings/", http.FileServer(http.Dir("/data/recordings"))))
+
+	// Static file serving for WASM files
+	http.HandleFunc("/static/", func(w http.ResponseWriter, r *http.Request) {
+		// Remove /static/ prefix to get filename
+		filename := r.URL.Path[8:] // Skip "/static/"
+
+		// Try local path first, then deployed path
+		if _, err := os.Stat("static/" + filename); err == nil {
+			http.ServeFile(w, r, "static/"+filename)
+		} else {
+			http.ServeFile(w, r, "/data/apps/static/"+filename)
+		}
+	})
 
 	// Root handler - only for home page
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "leaflet": "^1.9.4",
+    "scichart": "^4.0.890",
     "simplify-js": "^1.2.4",
     "three": "^0.169.0"
   },

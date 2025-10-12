@@ -32,6 +32,12 @@ export interface SensorData {
   gyros: number[][];
   mags: number[][];
   rpms: number[][];
+  odom_x: number;
+  odom_y: number;
+  odom_theta: number;
+  odom_theta_deg: number;
+  odom_linear_vel: number;
+  odom_angular_vel: number;
 }
 
 export interface RTKStatus {

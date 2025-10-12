@@ -72,6 +72,9 @@ func getSensorData() (*SensorData, error) {
 	uere := getUERE(gps.FixQuality)
 	hpe := gps.HDOP * uere
 
+	// Get odometry data
+	odom := wheelOdometry.GetOdometry()
+
 	data := &SensorData{
 		Battery:     telem.GetBatteryPercent(),
 		SignalLevel: gps.Satellites / 10,
@@ -95,10 +98,16 @@ func getSensorData() (*SensorData, error) {
 		GPSSpeed:    gps.Speed,      // GPS ground speed in meters/second
 		Vibration:   0.0,
 		Timestamp:   float64(time.Now().Unix()) + float64(time.Now().Nanosecond())/1e9,
-		Accels:      [][]float64{{ax, ay, az, float64(time.Now().Unix())}},
-		Gyros:       [][]float64{{gx, gy, gz, float64(time.Now().Unix())}},
-		Mags:        [][]float64{{mx, my, mz, float64(time.Now().Unix())}},
-		RPMs:        [][]float64{{float64(telem.RPM[0]), float64(telem.RPM[1]), float64(telem.RPM[2]), float64(telem.RPM[3]), float64(time.Now().Unix())}},
+		Accels:         [][]float64{{ax, ay, az, float64(time.Now().Unix())}},
+		Gyros:          [][]float64{{gx, gy, gz, float64(time.Now().Unix())}},
+		Mags:           [][]float64{{mx, my, mz, float64(time.Now().Unix())}},
+		RPMs:           [][]float64{{float64(telem.RPM[0]), float64(telem.RPM[1]), float64(telem.RPM[2]), float64(telem.RPM[3]), float64(time.Now().Unix())}},
+		OdomX:          odom.X,
+		OdomY:          odom.Y,
+		OdomTheta:      odom.Theta,
+		OdomThetaDeg:   odom.ThetaDeg,
+		OdomLinearVel:  odom.LinearVel,
+		OdomAngularVel: odom.AngularVel,
 	}
 	return data, nil
 }

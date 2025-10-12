@@ -1,6 +1,7 @@
 import { ViewManager } from './views/ViewManager';
 import { ThreeView } from './views/ThreeView';
 import { MapView } from './views/MapView';
+import { PlotView } from './views/PlotView';
 import { WebSocketConnection } from './websocket';
 import { DashboardUI } from './ui';
 import type { SensorData, RTKStatus, YawOffsetResponse } from './types';
@@ -10,6 +11,7 @@ class Dashboard {
   private viewManager: ViewManager;
   private threeView: ThreeView;
   private mapView: MapView;
+  private plotView: PlotView;
   private wsConnection: WebSocketConnection;
   private ui: DashboardUI;
   private yawOffset = 0;
@@ -27,6 +29,11 @@ class Dashboard {
     const mapContainer = document.getElementById('mapView') as HTMLElement;
     this.mapView = new MapView(mapContainer);
     this.viewManager.registerView('map', this.mapView);
+
+    // Initialize plot view
+    const plotContainer = document.getElementById('plotView') as HTMLElement;
+    this.plotView = new PlotView(plotContainer);
+    this.viewManager.registerView('plots', this.plotView);
 
     // Expose for debugging
     (window as any).dashboard = this;

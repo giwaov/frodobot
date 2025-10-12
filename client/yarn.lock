@@ -407,6 +407,11 @@ rollup@^4.20.0:
     "@rollup/rollup-win32-x64-msvc" "4.52.4"
     fsevents "~2.3.2"
 
+scichart@^4.0.890:
+  version "4.0.890"
+  resolved "https://registry.yarnpkg.com/scichart/-/scichart-4.0.890.tgz#e2f2382558547ab6b3bd837fdf5a21f70e19ed68"
+  integrity sha512-+VHKs+pK4CuK/0z7mS0dnjZUPemKI0xlVNsaTtwxJ4e62TnUaF3rxiKpIYFCagrVNB53wvALoX1epxqPlwLYAA==
+
 simplify-js@^1.2.4:
   version "1.2.4"
   resolved "https://registry.yarnpkg.com/simplify-js/-/simplify-js-1.2.4.tgz#7aab22d6df547ffd40ef0761ccd82b75287d45c7"

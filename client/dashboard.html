@@ -81,6 +81,31 @@
                 </div>
             </div>
 
+            <div class="stat-card">
+                <div class="stat-label">Wheel Odometry</div>
+                <div style="font-size: 12px; color: #e0e0e0; margin-top: 8px;">
+                    <div style="margin-bottom: 4px;">
+                        <span style="color: #a0a0a0;">Position:</span>
+                        X=<span id="odomX">0.00 m</span>, Y=<span id="odomY">0.00 m</span>
+                    </div>
+                    <div style="margin-bottom: 4px;">
+                        <span style="color: #a0a0a0;">Heading:</span>
+                        <span id="odomTheta">0.0°</span>
+                    </div>
+                    <div style="margin-bottom: 4px;">
+                        <span style="color: #a0a0a0;">Linear Vel:</span>
+                        <span id="odomLinearVel">0.00 km/h</span>
+                    </div>
+                    <div style="margin-bottom: 4px;">
+                        <span style="color: #a0a0a0;">Angular Vel:</span>
+                        <span id="odomAngularVel">0.00 rad/s</span>
+                    </div>
+                </div>
+                <div style="font-size: 11px; color: #a0a0a0; margin-top: 8px; text-align: center;">
+                    Dead reckoning from wheel encoders
+                </div>
+            </div>
+
             <div class="stat-card" id="rtkStatusCard" style="display: none;">
                 <div class="stat-label">RTK Base Station</div>
                 <div style="font-size: 12px; color: #e0e0e0; margin-top: 8px;">
@@ -107,10 +132,12 @@
             <div class="view-tabs">
                 <button class="view-tab active" data-view="3d">3D View</button>
                 <button class="view-tab" data-view="map">Map</button>
+                <button class="view-tab" data-view="plots">Plots</button>
             </div>
             <div class="view-container">
                 <canvas id="canvas3d"></canvas>
                 <div id="mapView" class="map-container"></div>
+                <div id="plotView" class="plot-container"></div>
             </div>
         </div>
 

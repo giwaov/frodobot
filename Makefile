@@ -49,6 +49,9 @@ deploy: build build-client
 	adb push index.html /data/apps/index.html
 	adb push dashboard.html /data/apps/dashboard.html
 	adb push calibration.html /data/apps/calibration.html
+	@echo "Pushing static files (WASM)..."
+	adb shell "mkdir -p /data/apps/static"
+	adb push static/scichart2d.wasm /data/apps/static/scichart2d.wasm
 	@echo "✓ Deploy complete"
 
 # Update only client files (faster iteration on client changes)
@@ -59,6 +62,9 @@ update-client: build-client
 	adb push index.html /data/apps/index.html
 	adb push dashboard.html /data/apps/dashboard.html
 	adb push calibration.html /data/apps/calibration.html
+	@echo "Pushing static files (WASM)..."
+	adb shell "mkdir -p /data/apps/static"
+	adb push static/scichart2d.wasm /data/apps/static/scichart2d.wasm
 	@echo "✓ Client update complete - refresh browser to see changes"
 
 # Restart the web server

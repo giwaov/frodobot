@@ -200,6 +200,12 @@ func handleTelemetryPacket(telem *UCPTelemetry, packetCount int) {
 
 	ahrsFilter.Update(gxRad, gyRad, gzRad, ax, ay, az, mx, my, mz)
 
+	// Update wheel odometry with motor RPM
+	// RPM array: [FL, FR, BL, BR] - we use FL and FR for differential drive
+	rpmFL := float64(telem.RPM[0])
+	rpmFR := float64(telem.RPM[1])
+	wheelOdometry.Update(rpmFL, rpmFR)
+
 	// Log firmware version on first packet
 	if packetCount == 1 {
 		log.Printf("STM32 Firmware Version: %d (0x%04X)", telem.Version, telem.Version)
