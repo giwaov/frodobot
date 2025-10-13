@@ -32,8 +32,11 @@ build-client:
 build:
 	@echo "Building for ARM v7..."
 	@echo "Version: $(VERSION) | Build: $(BUILD_TIME) | Git: $(GIT_HASH)"
-	GOOS=linux GOARCH=arm GOARM=7 go build -ldflags "$(LDFLAGS)" -o $(ARM_BINARY) webserver.go hardware.go calibration.go config.go websocket.go rtk_config.go ntrip.go ucp.go gps.go ahrs.go
+	GOOS=linux GOARCH=arm GOARM=7 go build -ldflags "$(LDFLAGS)" -o $(ARM_BINARY) webserver.go hardware.go calibration.go config.go websocket.go rtk_config.go ntrip.go ucp.go gps.go ahrs.go logger.go
 	@echo "✓ Build complete: $(ARM_BINARY)"
+	@echo "Building msgpack2json tool..."
+	GOOS=linux GOARCH=arm GOARM=7 go build -o msgpack2json-arm msgpack2json.go
+	@echo "✓ Tool built: msgpack2json-arm"
 
 # Deploy to device
 deploy: build build-client
@@ -52,6 +55,9 @@ deploy: build build-client
 	@echo "Pushing static files (WASM)..."
 	adb shell "mkdir -p /data/apps/static"
 	adb push static/scichart2d.wasm /data/apps/static/scichart2d.wasm
+	@echo "Pushing msgpack2json tool..."
+	adb push msgpack2json-arm /data/apps/msgpack2json
+	adb shell "chmod +x /data/apps/msgpack2json"
 	@echo "✓ Deploy complete"
 
 # Update only client files (faster iteration on client changes)
@@ -108,7 +114,7 @@ stop:
 # Clean local build files
 clean:
 	@echo "Cleaning build files..."
-	rm -f $(ARM_BINARY)
+	rm -f $(ARM_BINARY) msgpack2json msgpack2json-arm
 	@echo "✓ Clean complete"
 
 # Test locally (Mac version)

@@ -353,6 +353,138 @@ func main() {
 		})
 	})
 
+	// Logging endpoints
+	http.HandleFunc("/api/log/start", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		if r.Method != "POST" {
+			http.Error(w, `{"error":"Method not allowed"}`, http.StatusMethodNotAllowed)
+			return
+		}
+
+		logger := GetLogger()
+		if err := logger.StartLog(); err != nil {
+			http.Error(w, fmt.Sprintf(`{"error":"Failed to start logging: %v"}`, err), http.StatusInternalServerError)
+			return
+		}
+
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"success": true,
+			"message": "Logging started",
+			"status":  logger.GetStatus(),
+		})
+	})
+
+	http.HandleFunc("/api/log/stop", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		if r.Method != "POST" {
+			http.Error(w, `{"error":"Method not allowed"}`, http.StatusMethodNotAllowed)
+			return
+		}
+
+		logger := GetLogger()
+		if err := logger.StopLog(); err != nil {
+			http.Error(w, fmt.Sprintf(`{"error":"Failed to stop logging: %v"}`, err), http.StatusInternalServerError)
+			return
+		}
+
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"success": true,
+			"message": "Logging stopped",
+		})
+	})
+
+	http.HandleFunc("/api/log/pause", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		if r.Method != "POST" {
+			http.Error(w, `{"error":"Method not allowed"}`, http.StatusMethodNotAllowed)
+			return
+		}
+
+		logger := GetLogger()
+		if err := logger.PauseLog(); err != nil {
+			http.Error(w, fmt.Sprintf(`{"error":"Failed to pause logging: %v"}`, err), http.StatusInternalServerError)
+			return
+		}
+
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"success": true,
+			"message": "Logging paused",
+			"status":  logger.GetStatus(),
+		})
+	})
+
+	http.HandleFunc("/api/log/resume", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		if r.Method != "POST" {
+			http.Error(w, `{"error":"Method not allowed"}`, http.StatusMethodNotAllowed)
+			return
+		}
+
+		logger := GetLogger()
+		if err := logger.ResumeLog(); err != nil {
+			http.Error(w, fmt.Sprintf(`{"error":"Failed to resume logging: %v"}`, err), http.StatusInternalServerError)
+			return
+		}
+
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"success": true,
+			"message": "Logging resumed",
+			"status":  logger.GetStatus(),
+		})
+	})
+
+	http.HandleFunc("/api/log/status", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		logger := GetLogger()
+		status := logger.GetStatus()
+
+		json.NewEncoder(w).Encode(status)
+	})
+
+	http.HandleFunc("/api/logs", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		switch r.Method {
+		case "GET":
+			// List all logs
+			logs, err := ListLogs()
+			if err != nil {
+				http.Error(w, fmt.Sprintf(`{"error":"Failed to list logs: %v"}`, err), http.StatusInternalServerError)
+				return
+			}
+
+			json.NewEncoder(w).Encode(logs)
+
+		case "DELETE":
+			// Delete a specific log file
+			var req struct {
+				Filename string `json:"filename"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, fmt.Sprintf(`{"error":"Invalid request: %v"}`, err), http.StatusBadRequest)
+				return
+			}
+
+			if err := DeleteLog(req.Filename); err != nil {
+				http.Error(w, fmt.Sprintf(`{"error":"Failed to delete log: %v"}`, err), http.StatusInternalServerError)
+				return
+			}
+
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"success": true,
+				"message": "Log deleted",
+			})
+
+		default:
+			http.Error(w, `{"error":"Method not allowed"}`, http.StatusMethodNotAllowed)
+		}
+	})
+
 	// Yaw offset endpoint - GET to retrieve, POST to update
 	http.HandleFunc("/api/yaw-offset", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -406,6 +538,30 @@ func main() {
 
 	// Static file serving for audio recordings
 	http.Handle("/recordings/", http.StripPrefix("/recordings/", http.FileServer(http.Dir("/data/recordings"))))
+
+	// Static file serving for log files
+	http.HandleFunc("/logs/", func(w http.ResponseWriter, r *http.Request) {
+		// Extract filename from path
+		filename := r.URL.Path[6:] // Skip "/logs/"
+
+		if filename == "" {
+			http.Error(w, "Filename required", http.StatusBadRequest)
+			return
+		}
+
+		// Get validated log path
+		logPath, err := GetLogPath(filename)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+
+		// Set content type for msgpack files
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s", filename))
+
+		http.ServeFile(w, r, logPath)
+	})
 
 	// Static file serving for WASM files
 	http.HandleFunc("/static/", func(w http.ResponseWriter, r *http.Request) {
