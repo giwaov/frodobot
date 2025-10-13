@@ -41,6 +41,16 @@ export interface SensorData {
   odom_theta_deg: number;
   odom_linear_vel: number;
   odom_angular_vel: number;
+  est_x: number;
+  est_y: number;
+  est_vx: number;
+  est_vy: number;
+  est_theta: number;
+  est_theta_deg: number;
+  est_lat: number;
+  est_lon: number;
+  est_uncertainty: number;
+  est_initialized: boolean;
 }
 
 export interface RTKStatus {

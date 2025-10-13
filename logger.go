@@ -81,9 +81,12 @@ func generateKeyMap() []string {
 		"hdop", "hpe", "gps_heading", "gps_speed", "vibration", "timestamp",
 		// Array fields - we'll encode these as nested structures
 		"snr_values", "accels", "gyros", "mags", "rpms",
-		// Odometry fields
+		// Odometry fields (raw dead reckoning)
 		"odom_x", "odom_y", "odom_theta", "odom_theta_deg",
 		"odom_linear_vel", "odom_angular_vel",
+		// State estimation fields (fused sensor data)
+		"est_x", "est_y", "est_vx", "est_vy", "est_theta", "est_theta_deg",
+		"est_lat", "est_lon", "est_uncertainty", "est_initialized",
 	}
 }
 
@@ -127,6 +130,16 @@ func sensorDataToArray(data *SensorData, keyMap []string) []interface{} {
 	arr[32] = data.OdomThetaDeg
 	arr[33] = data.OdomLinearVel
 	arr[34] = data.OdomAngularVel
+	arr[35] = data.EstX
+	arr[36] = data.EstY
+	arr[37] = data.EstVx
+	arr[38] = data.EstVy
+	arr[39] = data.EstTheta
+	arr[40] = data.EstThetaDeg
+	arr[41] = data.EstLat
+	arr[42] = data.EstLon
+	arr[43] = data.EstUncertainty
+	arr[44] = data.EstInitialized
 
 	return arr
 }

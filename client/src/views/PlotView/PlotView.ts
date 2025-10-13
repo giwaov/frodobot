@@ -18,8 +18,8 @@ import { View } from '../View';
 import { SensorData } from '../../types';
 
 /**
- * PlotView - Real-time plotting using SciChart
- * Displays wheel encoder RPM data and odometry velocities for control tuning and analysis
+ * PlotView - Comprehensive real-time plotting using SciChart
+ * Displays motor RPM, odometry, state estimation, and GPS data
  */
 export class PlotView implements View {
   private container: HTMLElement;
@@ -29,10 +29,22 @@ export class PlotView implements View {
   // SciChart surfaces (charts)
   private rpmChart?: SciChartSurface;
   private velocityChart?: SciChartSurface;
+  private positionXYChart?: SciChartSurface;
+  private positionTimeChart?: SciChartSurface;
+  private gpsCoordChart?: SciChartSurface;
+  private estimatedVelChart?: SciChartSurface;
+  private uncertaintyChart?: SciChartSurface;
+  private gpsAccuracyChart?: SciChartSurface;
 
   // Data series for each line
   private rpmDataSeries: Map<string, XyDataSeries> = new Map();
   private velocityDataSeries: Map<string, XyDataSeries> = new Map();
+  private positionXYDataSeries?: XyDataSeries;
+  private positionTimeDataSeries: Map<string, XyDataSeries> = new Map();
+  private gpsCoordDataSeries: Map<string, XyDataSeries> = new Map();
+  private estimatedVelDataSeries: Map<string, XyDataSeries> = new Map();
+  private uncertaintyDataSeries?: XyDataSeries;
+  private gpsAccuracyDataSeries: Map<string, XyDataSeries> = new Map();
 
   // Configuration
   private maxDataPoints = 500; // Keep last 500 data points
@@ -45,13 +57,57 @@ export class PlotView implements View {
   }
 
   private setupContainer(): void {
-    // Create container structure
+    // Create container structure with all plots
     this.container.innerHTML = `
       <div style="padding: 20px; background: #0a0e27; height: 100%; overflow-y: auto;">
+
+        <h2 style="color: #667eea; margin-bottom: 20px; font-size: 20px;">State Estimation & GPS Plots</h2>
+
+        <!-- 2D Position Plot -->
+        <div style="margin-bottom: 30px;">
+          <h3 style="color: #a0a0a0; margin-bottom: 10px; font-size: 16px;">2D Position (X-Y Path)</h3>
+          <div id="positionXYPlot" style="width: 100%; height: 400px;"></div>
+        </div>
+
+        <!-- Position vs Time -->
+        <div style="margin-bottom: 30px;">
+          <h3 style="color: #a0a0a0; margin-bottom: 10px; font-size: 16px;">Position over Time (Local Frame)</h3>
+          <div id="positionTimePlot" style="width: 100%; height: 300px;"></div>
+        </div>
+
+        <!-- GPS Coordinates -->
+        <div style="margin-bottom: 30px;">
+          <h3 style="color: #a0a0a0; margin-bottom: 10px; font-size: 16px;">GPS Coordinates (Lat/Lon)</h3>
+          <div id="gpsCoordPlot" style="width: 100%; height: 300px;"></div>
+        </div>
+
+        <!-- Estimated Velocities -->
+        <div style="margin-bottom: 30px;">
+          <h3 style="color: #a0a0a0; margin-bottom: 10px; font-size: 16px;">Estimated Velocities (Vx, Vy)</h3>
+          <div id="estimatedVelPlot" style="width: 100%; height: 300px;"></div>
+        </div>
+
+        <!-- Position Uncertainty -->
+        <div style="margin-bottom: 30px;">
+          <h3 style="color: #a0a0a0; margin-bottom: 10px; font-size: 16px;">Position Uncertainty (Std Dev)</h3>
+          <div id="uncertaintyPlot" style="width: 100%; height: 300px;"></div>
+        </div>
+
+        <!-- GPS Accuracy -->
+        <div style="margin-bottom: 30px;">
+          <h3 style="color: #a0a0a0; margin-bottom: 10px; font-size: 16px;">GPS Accuracy (HPE & HDOP)</h3>
+          <div id="gpsAccuracyPlot" style="width: 100%; height: 300px;"></div>
+        </div>
+
+        <h2 style="color: #667eea; margin-bottom: 20px; margin-top: 40px; font-size: 20px;">Motor & Odometry Plots</h2>
+
+        <!-- Motor RPM -->
         <div style="margin-bottom: 30px;">
           <h3 style="color: #a0a0a0; margin-bottom: 10px; font-size: 16px;">Motor RPM (Wheel Encoders)</h3>
           <div id="rpmPlot" style="width: 100%; height: 300px;"></div>
         </div>
+
+        <!-- Odometry Velocities -->
         <div style="margin-bottom: 30px;">
           <h3 style="color: #a0a0a0; margin-bottom: 10px; font-size: 16px;">Odometry Velocities</h3>
           <div id="velocityPlot" style="width: 100%; height: 300px;"></div>
@@ -69,11 +125,16 @@ export class PlotView implements View {
       // Configure SciChart to load WASM from local server
       SciChartSurface.configure({ wasmUrl: '/static/scichart2d.wasm' });
 
-      // Initialize SciChart license (use community license for development)
-      // Note: Replace with your actual license key if you have one
+      // Initialize SciChart license
       await SciChartSurface.setRuntimeLicenseKey('');
 
-      // Create both charts
+      // Create all charts
+      await this.createPositionXYChart();
+      await this.createPositionTimeChart();
+      await this.createGPSCoordChart();
+      await this.createEstimatedVelChart();
+      await this.createUncertaintyChart();
+      await this.createGPSAccuracyChart();
       await this.createRPMChart();
       await this.createVelocityChart();
 
@@ -84,6 +145,434 @@ export class PlotView implements View {
     }
   }
 
+  private async createPositionXYChart(): Promise<void> {
+    const chartDiv = document.getElementById('positionXYPlot') as HTMLDivElement;
+    if (!chartDiv) return;
+
+    const { sciChartSurface, wasmContext } = await SciChartSurface.create(chartDiv);
+    this.positionXYChart = sciChartSurface;
+
+    // X axis (meters East)
+    const xAxis = new NumericAxis(wasmContext, {
+      axisTitle: 'X - East (m)',
+      autoRange: EAutoRange.Always,
+      labelStyle: { color: '#a0a0a0' },
+      axisTitleStyle: { color: '#a0a0a0' },
+      axisBorder: { borderTop: 1, color: '#2a2e4a' },
+      majorGridLineStyle: { strokeThickness: 1, color: '#2a2e4a' },
+      minorGridLineStyle: { strokeThickness: 1, color: '#1a1e3a' },
+    });
+    sciChartSurface.xAxes.add(xAxis);
+
+    // Y axis (meters North)
+    const yAxis = new NumericAxis(wasmContext, {
+      axisTitle: 'Y - North (m)',
+      autoRange: EAutoRange.Always,
+      labelStyle: { color: '#a0a0a0' },
+      axisTitleStyle: { color: '#a0a0a0' },
+      axisBorder: { borderRight: 1, color: '#2a2e4a' },
+      majorGridLineStyle: { strokeThickness: 1, color: '#2a2e4a' },
+      minorGridLineStyle: { strokeThickness: 1, color: '#1a1e3a' },
+    });
+    sciChartSurface.yAxes.add(yAxis);
+
+    // Create line plot for position trail
+    const dataSeries = new XyDataSeries(wasmContext, {
+      dataSeriesName: 'Robot Path',
+    });
+    this.positionXYDataSeries = dataSeries;
+
+    const lineSeries = new FastLineRenderableSeries(wasmContext, {
+      dataSeries,
+      stroke: '#667eea',
+      strokeThickness: 3,
+    });
+    sciChartSurface.renderableSeries.add(lineSeries);
+
+    // Add interactivity
+    sciChartSurface.chartModifiers.add(
+      new ZoomPanModifier(),
+      new MouseWheelZoomModifier(),
+      new ZoomExtentsModifier(),
+      new CursorModifier({
+        showTooltip: true,
+        axisLabelFill: '#1a1e3a',
+        axisLabelStroke: '#2a2e4a',
+        crosshairStroke: '#60a5fa',
+      })
+    );
+  }
+
+  private async createPositionTimeChart(): Promise<void> {
+    const chartDiv = document.getElementById('positionTimePlot') as HTMLDivElement;
+    if (!chartDiv) return;
+
+    const { sciChartSurface, wasmContext } = await SciChartSurface.create(chartDiv);
+    this.positionTimeChart = sciChartSurface;
+
+    // X axis (time)
+    const xAxis = new NumericAxis(wasmContext, {
+      axisTitle: 'Time (s)',
+      autoRange: EAutoRange.Never,
+      visibleRange: new NumberRange(0, this.timeWindow),
+      labelStyle: { color: '#a0a0a0' },
+      axisTitleStyle: { color: '#a0a0a0' },
+      axisBorder: { borderTop: 1, color: '#2a2e4a' },
+      majorGridLineStyle: { strokeThickness: 1, color: '#2a2e4a' },
+      minorGridLineStyle: { strokeThickness: 1, color: '#1a1e3a' },
+    });
+    sciChartSurface.xAxes.add(xAxis);
+
+    // Y axis (position in meters)
+    const yAxis = new NumericAxis(wasmContext, {
+      axisTitle: 'Position (m)',
+      autoRange: EAutoRange.Always,
+      labelStyle: { color: '#a0a0a0' },
+      axisTitleStyle: { color: '#a0a0a0' },
+      axisBorder: { borderRight: 1, color: '#2a2e4a' },
+      majorGridLineStyle: { strokeThickness: 1, color: '#2a2e4a' },
+      minorGridLineStyle: { strokeThickness: 1, color: '#1a1e3a' },
+    });
+    sciChartSurface.yAxes.add(yAxis);
+
+    // Create series for X and Y positions
+    const positions = [
+      { key: 'x', name: 'X (East)', color: '#4ade80' },
+      { key: 'y', name: 'Y (North)', color: '#60a5fa' },
+    ];
+
+    for (const pos of positions) {
+      const dataSeries = new XyDataSeries(wasmContext, {
+        dataSeriesName: pos.name,
+      });
+      this.positionTimeDataSeries.set(pos.key, dataSeries);
+
+      const lineSeries = new FastLineRenderableSeries(wasmContext, {
+        dataSeries,
+        stroke: pos.color,
+        strokeThickness: 2,
+      });
+      sciChartSurface.renderableSeries.add(lineSeries);
+    }
+
+    // Add interactivity
+    sciChartSurface.chartModifiers.add(
+      new ZoomPanModifier(),
+      new MouseWheelZoomModifier(),
+      new ZoomExtentsModifier(),
+      new CursorModifier({ showTooltip: true }),
+      new LegendModifier({
+        placement: ELegendPlacement.TopLeft,
+        orientation: ELegendOrientation.Vertical,
+        showCheckboxes: true,
+        showSeriesMarkers: true,
+      })
+    );
+  }
+
+  private async createGPSCoordChart(): Promise<void> {
+    const chartDiv = document.getElementById('gpsCoordPlot') as HTMLDivElement;
+    if (!chartDiv) return;
+
+    const { sciChartSurface, wasmContext } = await SciChartSurface.create(chartDiv);
+    this.gpsCoordChart = sciChartSurface;
+
+    // X axis (time)
+    const xAxis = new NumericAxis(wasmContext, {
+      axisTitle: 'Time (s)',
+      autoRange: EAutoRange.Never,
+      visibleRange: new NumberRange(0, this.timeWindow),
+      labelStyle: { color: '#a0a0a0' },
+      axisTitleStyle: { color: '#a0a0a0' },
+      axisBorder: { borderTop: 1, color: '#2a2e4a' },
+      majorGridLineStyle: { strokeThickness: 1, color: '#2a2e4a' },
+      minorGridLineStyle: { strokeThickness: 1, color: '#1a1e3a' },
+    });
+    sciChartSurface.xAxes.add(xAxis);
+
+    // Dual Y axes for lat and lon
+    const yAxisLat = new NumericAxis(wasmContext, {
+      id: 'lat',
+      axisTitle: 'Latitude (°)',
+      axisAlignment: EAxisAlignment.Left,
+      autoRange: EAutoRange.Always,
+      labelStyle: { color: '#fbbf24' },
+      axisTitleStyle: { color: '#fbbf24' },
+      axisBorder: { borderRight: 1, color: '#2a2e4a' },
+      majorGridLineStyle: { strokeThickness: 1, color: '#2a2e4a' },
+      minorGridLineStyle: { strokeThickness: 1, color: '#1a1e3a' },
+    });
+    sciChartSurface.yAxes.add(yAxisLat);
+
+    const yAxisLon = new NumericAxis(wasmContext, {
+      id: 'lon',
+      axisTitle: 'Longitude (°)',
+      axisAlignment: EAxisAlignment.Right,
+      autoRange: EAutoRange.Always,
+      labelStyle: { color: '#f87171' },
+      axisTitleStyle: { color: '#f87171' },
+      axisBorder: { borderLeft: 1, color: '#2a2e4a' },
+      majorGridLineStyle: { strokeThickness: 0, color: 'transparent' },
+      minorGridLineStyle: { strokeThickness: 0, color: 'transparent' },
+    });
+    sciChartSurface.yAxes.add(yAxisLon);
+
+    // Latitude series
+    const latDataSeries = new XyDataSeries(wasmContext, {
+      dataSeriesName: 'Latitude',
+    });
+    this.gpsCoordDataSeries.set('lat', latDataSeries);
+    const latLineSeries = new FastLineRenderableSeries(wasmContext, {
+      dataSeries: latDataSeries,
+      stroke: '#fbbf24',
+      strokeThickness: 2,
+      yAxisId: 'lat',
+    });
+    sciChartSurface.renderableSeries.add(latLineSeries);
+
+    // Longitude series
+    const lonDataSeries = new XyDataSeries(wasmContext, {
+      dataSeriesName: 'Longitude',
+    });
+    this.gpsCoordDataSeries.set('lon', lonDataSeries);
+    const lonLineSeries = new FastLineRenderableSeries(wasmContext, {
+      dataSeries: lonDataSeries,
+      stroke: '#f87171',
+      strokeThickness: 2,
+      yAxisId: 'lon',
+    });
+    sciChartSurface.renderableSeries.add(lonLineSeries);
+
+    // Add interactivity
+    sciChartSurface.chartModifiers.add(
+      new ZoomPanModifier(),
+      new MouseWheelZoomModifier(),
+      new ZoomExtentsModifier(),
+      new CursorModifier({ showTooltip: true }),
+      new LegendModifier({
+        placement: ELegendPlacement.TopLeft,
+        orientation: ELegendOrientation.Vertical,
+        showCheckboxes: true,
+        showSeriesMarkers: true,
+      })
+    );
+  }
+
+  private async createEstimatedVelChart(): Promise<void> {
+    const chartDiv = document.getElementById('estimatedVelPlot') as HTMLDivElement;
+    if (!chartDiv) return;
+
+    const { sciChartSurface, wasmContext } = await SciChartSurface.create(chartDiv);
+    this.estimatedVelChart = sciChartSurface;
+
+    // X axis (time)
+    const xAxis = new NumericAxis(wasmContext, {
+      axisTitle: 'Time (s)',
+      autoRange: EAutoRange.Never,
+      visibleRange: new NumberRange(0, this.timeWindow),
+      labelStyle: { color: '#a0a0a0' },
+      axisTitleStyle: { color: '#a0a0a0' },
+      axisBorder: { borderTop: 1, color: '#2a2e4a' },
+      majorGridLineStyle: { strokeThickness: 1, color: '#2a2e4a' },
+      minorGridLineStyle: { strokeThickness: 1, color: '#1a1e3a' },
+    });
+    sciChartSurface.xAxes.add(xAxis);
+
+    // Y axis (velocity)
+    const yAxis = new NumericAxis(wasmContext, {
+      axisTitle: 'Velocity (m/s)',
+      autoRange: EAutoRange.Always,
+      labelStyle: { color: '#a0a0a0' },
+      axisTitleStyle: { color: '#a0a0a0' },
+      axisBorder: { borderRight: 1, color: '#2a2e4a' },
+      majorGridLineStyle: { strokeThickness: 1, color: '#2a2e4a' },
+      minorGridLineStyle: { strokeThickness: 1, color: '#1a1e3a' },
+    });
+    sciChartSurface.yAxes.add(yAxis);
+
+    // Create series for Vx and Vy
+    const velocities = [
+      { key: 'vx', name: 'Vx (East)', color: '#4ade80' },
+      { key: 'vy', name: 'Vy (North)', color: '#60a5fa' },
+    ];
+
+    for (const vel of velocities) {
+      const dataSeries = new XyDataSeries(wasmContext, {
+        dataSeriesName: vel.name,
+      });
+      this.estimatedVelDataSeries.set(vel.key, dataSeries);
+
+      const lineSeries = new FastLineRenderableSeries(wasmContext, {
+        dataSeries,
+        stroke: vel.color,
+        strokeThickness: 2,
+      });
+      sciChartSurface.renderableSeries.add(lineSeries);
+    }
+
+    // Add interactivity
+    sciChartSurface.chartModifiers.add(
+      new ZoomPanModifier(),
+      new MouseWheelZoomModifier(),
+      new ZoomExtentsModifier(),
+      new CursorModifier({ showTooltip: true }),
+      new LegendModifier({
+        placement: ELegendPlacement.TopLeft,
+        orientation: ELegendOrientation.Vertical,
+        showCheckboxes: true,
+        showSeriesMarkers: true,
+      })
+    );
+  }
+
+  private async createUncertaintyChart(): Promise<void> {
+    const chartDiv = document.getElementById('uncertaintyPlot') as HTMLDivElement;
+    if (!chartDiv) return;
+
+    const { sciChartSurface, wasmContext } = await SciChartSurface.create(chartDiv);
+    this.uncertaintyChart = sciChartSurface;
+
+    // X axis (time)
+    const xAxis = new NumericAxis(wasmContext, {
+      axisTitle: 'Time (s)',
+      autoRange: EAutoRange.Never,
+      visibleRange: new NumberRange(0, this.timeWindow),
+      labelStyle: { color: '#a0a0a0' },
+      axisTitleStyle: { color: '#a0a0a0' },
+      axisBorder: { borderTop: 1, color: '#2a2e4a' },
+      majorGridLineStyle: { strokeThickness: 1, color: '#2a2e4a' },
+      minorGridLineStyle: { strokeThickness: 1, color: '#1a1e3a' },
+    });
+    sciChartSurface.xAxes.add(xAxis);
+
+    // Y axis (uncertainty in meters)
+    const yAxis = new NumericAxis(wasmContext, {
+      axisTitle: 'Position Std Dev (m)',
+      autoRange: EAutoRange.Always,
+      labelStyle: { color: '#a0a0a0' },
+      axisTitleStyle: { color: '#a0a0a0' },
+      axisBorder: { borderRight: 1, color: '#2a2e4a' },
+      majorGridLineStyle: { strokeThickness: 1, color: '#2a2e4a' },
+      minorGridLineStyle: { strokeThickness: 1, color: '#1a1e3a' },
+    });
+    sciChartSurface.yAxes.add(yAxis);
+
+    // Create series for uncertainty
+    const dataSeries = new XyDataSeries(wasmContext, {
+      dataSeriesName: 'Position Uncertainty',
+    });
+    this.uncertaintyDataSeries = dataSeries;
+
+    const lineSeries = new FastLineRenderableSeries(wasmContext, {
+      dataSeries,
+      stroke: '#f87171',
+      strokeThickness: 2,
+    });
+    sciChartSurface.renderableSeries.add(lineSeries);
+
+    // Add interactivity
+    sciChartSurface.chartModifiers.add(
+      new ZoomPanModifier(),
+      new MouseWheelZoomModifier(),
+      new ZoomExtentsModifier(),
+      new CursorModifier({ showTooltip: true }),
+      new LegendModifier({
+        placement: ELegendPlacement.TopLeft,
+        orientation: ELegendOrientation.Vertical,
+        showCheckboxes: true,
+        showSeriesMarkers: true,
+      })
+    );
+  }
+
+  private async createGPSAccuracyChart(): Promise<void> {
+    const chartDiv = document.getElementById('gpsAccuracyPlot') as HTMLDivElement;
+    if (!chartDiv) return;
+
+    const { sciChartSurface, wasmContext } = await SciChartSurface.create(chartDiv);
+    this.gpsAccuracyChart = sciChartSurface;
+
+    // X axis (time)
+    const xAxis = new NumericAxis(wasmContext, {
+      axisTitle: 'Time (s)',
+      autoRange: EAutoRange.Never,
+      visibleRange: new NumberRange(0, this.timeWindow),
+      labelStyle: { color: '#a0a0a0' },
+      axisTitleStyle: { color: '#a0a0a0' },
+      axisBorder: { borderTop: 1, color: '#2a2e4a' },
+      majorGridLineStyle: { strokeThickness: 1, color: '#2a2e4a' },
+      minorGridLineStyle: { strokeThickness: 1, color: '#1a1e3a' },
+    });
+    sciChartSurface.xAxes.add(xAxis);
+
+    // Dual Y axes for HPE and HDOP
+    const yAxisHPE = new NumericAxis(wasmContext, {
+      id: 'hpe',
+      axisTitle: 'HPE (m)',
+      axisAlignment: EAxisAlignment.Left,
+      autoRange: EAutoRange.Always,
+      labelStyle: { color: '#fbbf24' },
+      axisTitleStyle: { color: '#fbbf24' },
+      axisBorder: { borderRight: 1, color: '#2a2e4a' },
+      majorGridLineStyle: { strokeThickness: 1, color: '#2a2e4a' },
+      minorGridLineStyle: { strokeThickness: 1, color: '#1a1e3a' },
+    });
+    sciChartSurface.yAxes.add(yAxisHPE);
+
+    const yAxisHDOP = new NumericAxis(wasmContext, {
+      id: 'hdop',
+      axisTitle: 'HDOP',
+      axisAlignment: EAxisAlignment.Right,
+      autoRange: EAutoRange.Always,
+      labelStyle: { color: '#60a5fa' },
+      axisTitleStyle: { color: '#60a5fa' },
+      axisBorder: { borderLeft: 1, color: '#2a2e4a' },
+      majorGridLineStyle: { strokeThickness: 0, color: 'transparent' },
+      minorGridLineStyle: { strokeThickness: 0, color: 'transparent' },
+    });
+    sciChartSurface.yAxes.add(yAxisHDOP);
+
+    // HPE series
+    const hpeDataSeries = new XyDataSeries(wasmContext, {
+      dataSeriesName: 'HPE (Horizontal Position Error)',
+    });
+    this.gpsAccuracyDataSeries.set('hpe', hpeDataSeries);
+    const hpeLineSeries = new FastLineRenderableSeries(wasmContext, {
+      dataSeries: hpeDataSeries,
+      stroke: '#fbbf24',
+      strokeThickness: 2,
+      yAxisId: 'hpe',
+    });
+    sciChartSurface.renderableSeries.add(hpeLineSeries);
+
+    // HDOP series
+    const hdopDataSeries = new XyDataSeries(wasmContext, {
+      dataSeriesName: 'HDOP',
+    });
+    this.gpsAccuracyDataSeries.set('hdop', hdopDataSeries);
+    const hdopLineSeries = new FastLineRenderableSeries(wasmContext, {
+      dataSeries: hdopDataSeries,
+      stroke: '#60a5fa',
+      strokeThickness: 2,
+      yAxisId: 'hdop',
+    });
+    sciChartSurface.renderableSeries.add(hdopLineSeries);
+
+    // Add interactivity
+    sciChartSurface.chartModifiers.add(
+      new ZoomPanModifier(),
+      new MouseWheelZoomModifier(),
+      new ZoomExtentsModifier(),
+      new CursorModifier({ showTooltip: true }),
+      new LegendModifier({
+        placement: ELegendPlacement.TopLeft,
+        orientation: ELegendOrientation.Vertical,
+        showCheckboxes: true,
+        showSeriesMarkers: true,
+      })
+    );
+  }
+
   private async createRPMChart(): Promise<void> {
     const chartDiv = document.getElementById('rpmPlot') as HTMLDivElement;
     if (!chartDiv) {
@@ -91,51 +580,31 @@ export class PlotView implements View {
       return;
     }
 
-    // Create the chart surface
     const { sciChartSurface, wasmContext } = await SciChartSurface.create(chartDiv);
-
     this.rpmChart = sciChartSurface;
 
-    // Create X axis (time)
+    // X axis (time)
     const xAxis = new NumericAxis(wasmContext, {
       axisTitle: 'Time (s)',
       autoRange: EAutoRange.Never,
       visibleRange: new NumberRange(0, this.timeWindow),
       labelStyle: { color: '#a0a0a0' },
       axisTitleStyle: { color: '#a0a0a0' },
-      axisBorder: {
-        borderTop: 1,
-        color: '#2a2e4a',
-      },
-      majorGridLineStyle: {
-        strokeThickness: 1,
-        color: '#2a2e4a',
-      },
-      minorGridLineStyle: {
-        strokeThickness: 1,
-        color: '#1a1e3a',
-      },
+      axisBorder: { borderTop: 1, color: '#2a2e4a' },
+      majorGridLineStyle: { strokeThickness: 1, color: '#2a2e4a' },
+      minorGridLineStyle: { strokeThickness: 1, color: '#1a1e3a' },
     });
     sciChartSurface.xAxes.add(xAxis);
 
-    // Create Y axis (RPM)
+    // Y axis (RPM)
     const yAxis = new NumericAxis(wasmContext, {
       axisTitle: 'RPM',
       autoRange: EAutoRange.Always,
       labelStyle: { color: '#a0a0a0' },
       axisTitleStyle: { color: '#a0a0a0' },
-      axisBorder: {
-        borderRight: 1,
-        color: '#2a2e4a',
-      },
-      majorGridLineStyle: {
-        strokeThickness: 1,
-        color: '#2a2e4a',
-      },
-      minorGridLineStyle: {
-        strokeThickness: 1,
-        color: '#1a1e3a',
-      },
+      axisBorder: { borderRight: 1, color: '#2a2e4a' },
+      majorGridLineStyle: { strokeThickness: 1, color: '#2a2e4a' },
+      minorGridLineStyle: { strokeThickness: 1, color: '#1a1e3a' },
     });
     sciChartSurface.yAxes.add(yAxis);
 
@@ -148,13 +617,11 @@ export class PlotView implements View {
     ];
 
     for (const motor of motors) {
-      // Create data series
       const dataSeries = new XyDataSeries(wasmContext, {
         dataSeriesName: motor.name,
       });
       this.rpmDataSeries.set(motor.key, dataSeries);
 
-      // Create renderable series (the line)
       const lineSeries = new FastLineRenderableSeries(wasmContext, {
         dataSeries,
         stroke: motor.color,
@@ -163,17 +630,12 @@ export class PlotView implements View {
       sciChartSurface.renderableSeries.add(lineSeries);
     }
 
-    // Add chart modifiers for interactivity
+    // Add interactivity
     sciChartSurface.chartModifiers.add(
       new ZoomPanModifier(),
       new MouseWheelZoomModifier(),
       new ZoomExtentsModifier(),
-      new CursorModifier({
-        showTooltip: true,
-        axisLabelFill: '#1a1e3a',
-        axisLabelStroke: '#2a2e4a',
-        crosshairStroke: '#60a5fa',
-      }),
+      new CursorModifier({ showTooltip: true }),
       new LegendModifier({
         placement: ELegendPlacement.TopLeft,
         orientation: ELegendOrientation.Vertical,
@@ -190,34 +652,23 @@ export class PlotView implements View {
       return;
     }
 
-    // Create the chart surface
     const { sciChartSurface, wasmContext } = await SciChartSurface.create(chartDiv);
-
     this.velocityChart = sciChartSurface;
 
-    // Create X axis (time)
+    // X axis (time)
     const xAxis = new NumericAxis(wasmContext, {
       axisTitle: 'Time (s)',
       autoRange: EAutoRange.Never,
       visibleRange: new NumberRange(0, this.timeWindow),
       labelStyle: { color: '#a0a0a0' },
       axisTitleStyle: { color: '#a0a0a0' },
-      axisBorder: {
-        borderTop: 1,
-        color: '#2a2e4a',
-      },
-      majorGridLineStyle: {
-        strokeThickness: 1,
-        color: '#2a2e4a',
-      },
-      minorGridLineStyle: {
-        strokeThickness: 1,
-        color: '#1a1e3a',
-      },
+      axisBorder: { borderTop: 1, color: '#2a2e4a' },
+      majorGridLineStyle: { strokeThickness: 1, color: '#2a2e4a' },
+      minorGridLineStyle: { strokeThickness: 1, color: '#1a1e3a' },
     });
     sciChartSurface.xAxes.add(xAxis);
 
-    // Create Y axis (Linear velocity)
+    // Y axis (Linear velocity)
     const yAxisLinear = new NumericAxis(wasmContext, {
       id: 'linear',
       axisTitle: 'Linear Velocity (m/s)',
@@ -225,22 +676,13 @@ export class PlotView implements View {
       autoRange: EAutoRange.Always,
       labelStyle: { color: '#4ade80' },
       axisTitleStyle: { color: '#4ade80' },
-      axisBorder: {
-        borderRight: 1,
-        color: '#2a2e4a',
-      },
-      majorGridLineStyle: {
-        strokeThickness: 1,
-        color: '#2a2e4a',
-      },
-      minorGridLineStyle: {
-        strokeThickness: 1,
-        color: '#1a1e3a',
-      },
+      axisBorder: { borderRight: 1, color: '#2a2e4a' },
+      majorGridLineStyle: { strokeThickness: 1, color: '#2a2e4a' },
+      minorGridLineStyle: { strokeThickness: 1, color: '#1a1e3a' },
     });
     sciChartSurface.yAxes.add(yAxisLinear);
 
-    // Create Y axis (Angular velocity)
+    // Y axis (Angular velocity)
     const yAxisAngular = new NumericAxis(wasmContext, {
       id: 'angular',
       axisTitle: 'Angular Velocity (rad/s)',
@@ -248,27 +690,17 @@ export class PlotView implements View {
       autoRange: EAutoRange.Always,
       labelStyle: { color: '#f87171' },
       axisTitleStyle: { color: '#f87171' },
-      axisBorder: {
-        borderLeft: 1,
-        color: '#2a2e4a',
-      },
-      majorGridLineStyle: {
-        strokeThickness: 0,
-        color: 'transparent',
-      },
-      minorGridLineStyle: {
-        strokeThickness: 0,
-        color: 'transparent',
-      },
+      axisBorder: { borderLeft: 1, color: '#2a2e4a' },
+      majorGridLineStyle: { strokeThickness: 0, color: 'transparent' },
+      minorGridLineStyle: { strokeThickness: 0, color: 'transparent' },
     });
     sciChartSurface.yAxes.add(yAxisAngular);
 
-    // Create data series for linear velocity
+    // Linear velocity series
     const linearDataSeries = new XyDataSeries(wasmContext, {
       dataSeriesName: 'Linear Velocity (m/s)',
     });
     this.velocityDataSeries.set('linear', linearDataSeries);
-
     const linearLineSeries = new FastLineRenderableSeries(wasmContext, {
       dataSeries: linearDataSeries,
       stroke: '#4ade80',
@@ -277,12 +709,11 @@ export class PlotView implements View {
     });
     sciChartSurface.renderableSeries.add(linearLineSeries);
 
-    // Create data series for angular velocity
+    // Angular velocity series
     const angularDataSeries = new XyDataSeries(wasmContext, {
       dataSeriesName: 'Angular Velocity (rad/s)',
     });
     this.velocityDataSeries.set('angular', angularDataSeries);
-
     const angularLineSeries = new FastLineRenderableSeries(wasmContext, {
       dataSeries: angularDataSeries,
       stroke: '#f87171',
@@ -291,17 +722,12 @@ export class PlotView implements View {
     });
     sciChartSurface.renderableSeries.add(angularLineSeries);
 
-    // Add chart modifiers for interactivity
+    // Add interactivity
     sciChartSurface.chartModifiers.add(
       new ZoomPanModifier(),
       new MouseWheelZoomModifier(),
       new ZoomExtentsModifier(),
-      new CursorModifier({
-        showTooltip: true,
-        axisLabelFill: '#1a1e3a',
-        axisLabelStroke: '#2a2e4a',
-        crosshairStroke: '#60a5fa',
-      }),
+      new CursorModifier({ showTooltip: true }),
       new LegendModifier({
         placement: ELegendPlacement.TopLeft,
         orientation: ELegendOrientation.Vertical,
@@ -311,28 +737,221 @@ export class PlotView implements View {
     );
   }
 
+  private updatePositionXYPlot(data: SensorData): void {
+    if (!this.positionXYChart || !this.positionXYDataSeries) return;
+
+    // Only plot if state estimator is initialized
+    if (data.est_initialized) {
+      this.positionXYDataSeries.append(data.est_x, data.est_y);
+
+      // Limit data points
+      if (this.positionXYDataSeries.count() > this.maxDataPoints) {
+        const removeCount = this.positionXYDataSeries.count() - this.maxDataPoints;
+        this.positionXYDataSeries.removeRange(0, removeCount);
+      }
+    }
+  }
+
+  private updatePositionTimePlot(data: SensorData): void {
+    if (!this.positionTimeChart) return;
+
+    if (this.startTime === 0) {
+      this.startTime = data.timestamp;
+    }
+
+    const relativeTime = data.timestamp - this.startTime;
+
+    if (data.est_initialized) {
+      // Update X and Y position series
+      const xSeries = this.positionTimeDataSeries.get('x');
+      if (xSeries) {
+        xSeries.append(relativeTime, data.est_x);
+        if (xSeries.count() > this.maxDataPoints) {
+          xSeries.removeRange(0, xSeries.count() - this.maxDataPoints);
+        }
+      }
+
+      const ySeries = this.positionTimeDataSeries.get('y');
+      if (ySeries) {
+        ySeries.append(relativeTime, data.est_y);
+        if (ySeries.count() > this.maxDataPoints) {
+          ySeries.removeRange(0, ySeries.count() - this.maxDataPoints);
+        }
+      }
+
+      // Update X axis
+      const xAxis = this.positionTimeChart.xAxes.get(0);
+      if (xAxis && relativeTime > this.timeWindow) {
+        xAxis.visibleRange = new NumberRange(
+          relativeTime - this.timeWindow,
+          relativeTime
+        );
+      }
+    }
+  }
+
+  private updateGPSCoordPlot(data: SensorData): void {
+    if (!this.gpsCoordChart) return;
+
+    if (this.startTime === 0) {
+      this.startTime = data.timestamp;
+    }
+
+    const relativeTime = data.timestamp - this.startTime;
+
+    if (data.est_initialized) {
+      // Update latitude series
+      const latSeries = this.gpsCoordDataSeries.get('lat');
+      if (latSeries) {
+        latSeries.append(relativeTime, data.est_lat);
+        if (latSeries.count() > this.maxDataPoints) {
+          latSeries.removeRange(0, latSeries.count() - this.maxDataPoints);
+        }
+      }
+
+      // Update longitude series
+      const lonSeries = this.gpsCoordDataSeries.get('lon');
+      if (lonSeries) {
+        lonSeries.append(relativeTime, data.est_lon);
+        if (lonSeries.count() > this.maxDataPoints) {
+          lonSeries.removeRange(0, lonSeries.count() - this.maxDataPoints);
+        }
+      }
+
+      // Update X axis
+      const xAxis = this.gpsCoordChart.xAxes.get(0);
+      if (xAxis && relativeTime > this.timeWindow) {
+        xAxis.visibleRange = new NumberRange(
+          relativeTime - this.timeWindow,
+          relativeTime
+        );
+      }
+    }
+  }
+
+  private updateEstimatedVelPlot(data: SensorData): void {
+    if (!this.estimatedVelChart) return;
+
+    if (this.startTime === 0) {
+      this.startTime = data.timestamp;
+    }
+
+    const relativeTime = data.timestamp - this.startTime;
+
+    if (data.est_initialized) {
+      // Update Vx series
+      const vxSeries = this.estimatedVelDataSeries.get('vx');
+      if (vxSeries) {
+        vxSeries.append(relativeTime, data.est_vx);
+        if (vxSeries.count() > this.maxDataPoints) {
+          vxSeries.removeRange(0, vxSeries.count() - this.maxDataPoints);
+        }
+      }
+
+      // Update Vy series
+      const vySeries = this.estimatedVelDataSeries.get('vy');
+      if (vySeries) {
+        vySeries.append(relativeTime, data.est_vy);
+        if (vySeries.count() > this.maxDataPoints) {
+          vySeries.removeRange(0, vySeries.count() - this.maxDataPoints);
+        }
+      }
+
+      // Update X axis
+      const xAxis = this.estimatedVelChart.xAxes.get(0);
+      if (xAxis && relativeTime > this.timeWindow) {
+        xAxis.visibleRange = new NumberRange(
+          relativeTime - this.timeWindow,
+          relativeTime
+        );
+      }
+    }
+  }
+
+  private updateUncertaintyPlot(data: SensorData): void {
+    if (!this.uncertaintyChart || !this.uncertaintyDataSeries) return;
+
+    if (this.startTime === 0) {
+      this.startTime = data.timestamp;
+    }
+
+    const relativeTime = data.timestamp - this.startTime;
+
+    if (data.est_initialized) {
+      this.uncertaintyDataSeries.append(relativeTime, data.est_uncertainty);
+
+      // Limit data points
+      if (this.uncertaintyDataSeries.count() > this.maxDataPoints) {
+        const removeCount = this.uncertaintyDataSeries.count() - this.maxDataPoints;
+        this.uncertaintyDataSeries.removeRange(0, removeCount);
+      }
+
+      // Update X axis
+      const xAxis = this.uncertaintyChart.xAxes.get(0);
+      if (xAxis && relativeTime > this.timeWindow) {
+        xAxis.visibleRange = new NumberRange(
+          relativeTime - this.timeWindow,
+          relativeTime
+        );
+      }
+    }
+  }
+
+  private updateGPSAccuracyPlot(data: SensorData): void {
+    if (!this.gpsAccuracyChart) return;
+
+    if (this.startTime === 0) {
+      this.startTime = data.timestamp;
+    }
+
+    const relativeTime = data.timestamp - this.startTime;
+
+    // Update HPE series
+    const hpeSeries = this.gpsAccuracyDataSeries.get('hpe');
+    if (hpeSeries) {
+      hpeSeries.append(relativeTime, data.hpe);
+      if (hpeSeries.count() > this.maxDataPoints) {
+        hpeSeries.removeRange(0, hpeSeries.count() - this.maxDataPoints);
+      }
+    }
+
+    // Update HDOP series
+    const hdopSeries = this.gpsAccuracyDataSeries.get('hdop');
+    if (hdopSeries) {
+      hdopSeries.append(relativeTime, data.hdop);
+      if (hdopSeries.count() > this.maxDataPoints) {
+        hdopSeries.removeRange(0, hdopSeries.count() - this.maxDataPoints);
+      }
+    }
+
+    // Update X axis
+    const xAxis = this.gpsAccuracyChart.xAxes.get(0);
+    if (xAxis && relativeTime > this.timeWindow) {
+      xAxis.visibleRange = new NumberRange(
+        relativeTime - this.timeWindow,
+        relativeTime
+      );
+    }
+  }
+
   private updateRPMPlot(data: SensorData): void {
     if (!this.rpmChart) return;
 
-    // Extract RPM data - RPMs format: [[fl, fr, bl, br, timestamp], ...]
     if (data.rpms && data.rpms.length > 0) {
       const rpmData = data.rpms[0];
 
-      // Set start time on first data point
       if (this.startTime === 0) {
         this.startTime = data.timestamp;
       }
 
       const relativeTime = data.timestamp - this.startTime;
 
-      // Append data to each motor's series
       const motorKeys = ['fl', 'fr', 'bl', 'br'];
       motorKeys.forEach((key, index) => {
         const series = this.rpmDataSeries.get(key);
         if (series) {
           series.append(relativeTime, rpmData[index]);
 
-          // Trim old data to maintain maxDataPoints
           if (series.count() > this.maxDataPoints) {
             const removeCount = series.count() - this.maxDataPoints;
             series.removeRange(0, removeCount);
@@ -340,7 +959,6 @@ export class PlotView implements View {
         }
       });
 
-      // Update X axis to show scrolling time window
       const xAxis = this.rpmChart.xAxes.get(0);
       if (xAxis && relativeTime > this.timeWindow) {
         xAxis.visibleRange = new NumberRange(
@@ -354,38 +972,32 @@ export class PlotView implements View {
   private updateVelocityPlot(data: SensorData): void {
     if (!this.velocityChart) return;
 
-    // Set start time on first data point
     if (this.startTime === 0) {
       this.startTime = data.timestamp;
     }
 
     const relativeTime = data.timestamp - this.startTime;
 
-    // Append linear velocity data
     const linearSeries = this.velocityDataSeries.get('linear');
     if (linearSeries) {
       linearSeries.append(relativeTime, data.odom_linear_vel);
 
-      // Trim old data
       if (linearSeries.count() > this.maxDataPoints) {
         const removeCount = linearSeries.count() - this.maxDataPoints;
         linearSeries.removeRange(0, removeCount);
       }
     }
 
-    // Append angular velocity data
     const angularSeries = this.velocityDataSeries.get('angular');
     if (angularSeries) {
       angularSeries.append(relativeTime, data.odom_angular_vel);
 
-      // Trim old data
       if (angularSeries.count() > this.maxDataPoints) {
         const removeCount = angularSeries.count() - this.maxDataPoints;
         angularSeries.removeRange(0, removeCount);
       }
     }
 
-    // Update X axis to show scrolling time window
     const xAxis = this.velocityChart.xAxes.get(0);
     if (xAxis && relativeTime > this.timeWindow) {
       xAxis.visibleRange = new NumberRange(
@@ -400,9 +1012,7 @@ export class PlotView implements View {
     this.isActive = true;
     this.container.style.display = 'block';
 
-    // Initialize plots on first activation (when container is visible)
     if (!this.isInitialized) {
-      // Delay to ensure container dimensions are calculated
       setTimeout(() => {
         this.initializePlots().catch((error) => {
           console.error('Failed to initialize plots:', error);
@@ -419,6 +1029,13 @@ export class PlotView implements View {
   public onDataUpdate(data: SensorData): void {
     if (!this.isActive || !this.isInitialized) return;
 
+    // Update all plots
+    this.updatePositionXYPlot(data);
+    this.updatePositionTimePlot(data);
+    this.updateGPSCoordPlot(data);
+    this.updateEstimatedVelPlot(data);
+    this.updateUncertaintyPlot(data);
+    this.updateGPSAccuracyPlot(data);
     this.updateRPMPlot(data);
     this.updateVelocityPlot(data);
   }
@@ -426,11 +1043,21 @@ export class PlotView implements View {
   public dispose(): void {
     this.onDeactivate();
 
-    // Dispose of SciChart resources
+    // Dispose of all SciChart resources
     this.rpmChart?.delete();
     this.velocityChart?.delete();
+    this.positionXYChart?.delete();
+    this.positionTimeChart?.delete();
+    this.gpsCoordChart?.delete();
+    this.estimatedVelChart?.delete();
+    this.uncertaintyChart?.delete();
+    this.gpsAccuracyChart?.delete();
 
     this.rpmDataSeries.clear();
     this.velocityDataSeries.clear();
+    this.positionTimeDataSeries.clear();
+    this.gpsCoordDataSeries.clear();
+    this.estimatedVelDataSeries.clear();
+    this.gpsAccuracyDataSeries.clear();
   }
 }

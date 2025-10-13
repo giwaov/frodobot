@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"frodobot-server/estimation"
 	"github.com/adrianmo/go-nmea"
 	"github.com/tarm/serial"
 )
@@ -201,6 +202,36 @@ func startGPSReader(gpsData *GPSData, gpsMutex *sync.RWMutex) {
 					gpsData.Heading = tempGPS.Heading
 					gpsData.Speed = tempGPS.Speed
 					gpsMutex.Unlock()
+
+					// Update state estimator with GPS measurement
+					// Calculate HPE (Horizontal Position Error) from HDOP
+					// HPE = HDOP × UERE (User Equivalent Range Error)
+					uere := getUERE(gps.FixQuality)
+					hpe := gps.HDOP * uere
+
+					if !stateEstimator.IsInitialized() {
+						// Initialize with first GPS fix
+						stateEstimator.InitializeWithGPS(estimation.GPSMeasurement{
+							Lat:        gps.Latitude,
+							Lon:        gps.Longitude,
+							Alt:        gps.Altitude,
+							HPE:        hpe,
+							FixQuality: gps.FixQuality,
+							Timestamp:  time.Now(),
+						})
+						log.Printf("State estimator initialized at lat=%.6f, lon=%.6f (fix quality %d)",
+							gps.Latitude, gps.Longitude, gps.FixQuality)
+					} else {
+						// Correct with GPS measurement
+						stateEstimator.CorrectWithGPS(estimation.GPSMeasurement{
+							Lat:        gps.Latitude,
+							Lon:        gps.Longitude,
+							Alt:        gps.Altitude,
+							HPE:        hpe,
+							FixQuality: gps.FixQuality,
+							Timestamp:  time.Now(),
+						})
+					}
 
 					// Reset tempGPS for next GSV cycle
 					tempGPS = GPSData{}

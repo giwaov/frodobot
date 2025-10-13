@@ -7,6 +7,7 @@ import (
 	"os"
 	"time"
 
+	"frodobot-server/estimation"
 	"github.com/tarm/serial"
 )
 
@@ -205,6 +206,22 @@ func handleTelemetryPacket(telem *UCPTelemetry, packetCount int) {
 	rpmFL := float64(telem.RPM[0])
 	rpmFR := float64(telem.RPM[1])
 	wheelOdometry.Update(rpmFL, rpmFR)
+
+	// Update state estimator with odometry prediction
+	if stateEstimator.IsInitialized() {
+		odom := wheelOdometry.GetOdometry()
+		_, _, yaw := ahrsFilter.GetEulerAngles()
+		heading := yaw * 0.0174533 // Convert to radians
+
+		stateEstimator.PredictWithOdometry(
+			estimation.OdometryMeasurement{
+				LinearVel:  odom.LinearVel,
+				AngularVel: odom.AngularVel,
+				Timestamp:  odom.Timestamp,
+			},
+			heading,
+		)
+	}
 
 	// Log firmware version on first packet
 	if packetCount == 1 {

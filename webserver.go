@@ -13,6 +13,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"frodobot-server/control"
+	"frodobot-server/estimation"
 )
 
 // Version information (set via build flags)
@@ -53,13 +54,24 @@ type SensorData struct {
 	Gyros       [][]float64    `json:"gyros"`
 	Mags        [][]float64    `json:"mags"`
 	RPMs        [][]float64    `json:"rpms"`
-	// Odometry fields
+	// Odometry fields (raw dead reckoning)
 	OdomX          float64 `json:"odom_x"`           // Odometry X position in meters
 	OdomY          float64 `json:"odom_y"`           // Odometry Y position in meters
 	OdomTheta      float64 `json:"odom_theta"`       // Odometry heading in radians
 	OdomThetaDeg   float64 `json:"odom_theta_deg"`   // Odometry heading in degrees
 	OdomLinearVel  float64 `json:"odom_linear_vel"`  // Odometry linear velocity in m/s
 	OdomAngularVel float64 `json:"odom_angular_vel"` // Odometry angular velocity in rad/s
+	// State Estimation fields (fused odometry + GPS + IMU)
+	EstX           float64 `json:"est_x"`            // Estimated local X position in meters (East)
+	EstY           float64 `json:"est_y"`            // Estimated local Y position in meters (North)
+	EstVx          float64 `json:"est_vx"`           // Estimated velocity X in m/s
+	EstVy          float64 `json:"est_vy"`           // Estimated velocity Y in m/s
+	EstTheta       float64 `json:"est_theta"`        // Estimated heading in radians
+	EstThetaDeg    float64 `json:"est_theta_deg"`    // Estimated heading in degrees
+	EstLat         float64 `json:"est_lat"`          // Estimated latitude in degrees
+	EstLon         float64 `json:"est_lon"`          // Estimated longitude in degrees
+	EstUncertainty float64 `json:"est_uncertainty"`  // Position uncertainty (std dev) in meters
+	EstInitialized bool    `json:"est_initialized"`  // Whether state estimator is initialized
 }
 
 // Stats tracking
@@ -125,7 +137,8 @@ var (
 	currentGPS           GPSData
 	gpsMutex             sync.RWMutex
 	ahrsFilter           *MadgwickFilter
-	wheelOdometry        *control.WheelOdometry // Wheel odometry estimator
+	wheelOdometry        *control.WheelOdometry      // Wheel odometry estimator
+	stateEstimator       *estimation.StateEstimator  // EKF state estimator for sensor fusion
 	currentStats         Stats
 	statsMutex           sync.RWMutex
 	yawOffset            int // Yaw offset in degrees
@@ -168,6 +181,10 @@ func main() {
 	wheelOdometry = control.NewWheelOdometry(0.065, 0.4)
 	log.Println("Wheel odometry initialized (radius=0.065m, wheelbase=0.4m)")
 
+	// Initialize state estimator (will be initialized with first GPS fix)
+	stateEstimator = estimation.NewStateEstimator()
+	log.Println("State estimator initialized (waiting for first GPS fix)")
+
 	startHardwareReader()
 	time.Sleep(time.Second * 2) // Wait for initial data
 
@@ -202,6 +219,9 @@ func main() {
 
 	// WebSocket endpoint for streaming data
 	http.HandleFunc("/ws", handleWebSocket)
+
+	// WebSocket endpoint for streaming logs
+	http.HandleFunc("/ws/logs", handleLogWebSocket)
 
 	// API endpoint
 	http.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {

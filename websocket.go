@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -112,6 +113,24 @@ func getSensorData() (*SensorData, error) {
 		OdomLinearVel:  odom.LinearVel,
 		OdomAngularVel: odom.AngularVel,
 	}
+
+	// Add state estimation data (fused sensor data)
+	if stateEstimator.IsInitialized() {
+		state := stateEstimator.GetState()
+		data.EstX = state.X
+		data.EstY = state.Y
+		data.EstVx = state.Vx
+		data.EstVy = state.Vy
+		data.EstTheta = state.Theta
+		data.EstThetaDeg = state.Theta * 180.0 / 3.14159265359
+		data.EstLat = state.Lat
+		data.EstLon = state.Lon
+		data.EstUncertainty = state.PositionStdDev
+		data.EstInitialized = true
+	} else {
+		data.EstInitialized = false
+	}
+
 	return data, nil
 }
 
@@ -471,4 +490,132 @@ func runSpeakerTest() error {
 
 	log.Printf("Speaker test output: %s", string(output))
 	return nil
+}
+
+// handleLogWebSocket streams web server log file to WebSocket clients
+func handleLogWebSocket(w http.ResponseWriter, r *http.Request) {
+	// Upgrade HTTP connection to WebSocket
+	conn, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		log.Printf("Log WebSocket upgrade error: %v", err)
+		return
+	}
+	defer conn.Close()
+
+	log.Printf("Log WebSocket client connected")
+	defer log.Printf("Log WebSocket client disconnected")
+
+	// Log file path
+	logFilePath := "/data/webserver.log"
+
+	// Send recent log lines first (last 100 lines)
+	if err := sendRecentLogs(conn, logFilePath, 100); err != nil {
+		log.Printf("Failed to send recent logs: %v", err)
+		return
+	}
+
+	// Start tailing the log file
+	cmd := exec.Command("tail", "-f", "-n", "0", logFilePath)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		log.Printf("Failed to create stdout pipe: %v", err)
+		return
+	}
+
+	if err := cmd.Start(); err != nil {
+		log.Printf("Failed to start tail command: %v", err)
+		return
+	}
+
+	// Clean up tail process on exit
+	defer func() {
+		if cmd.Process != nil {
+			cmd.Process.Kill()
+		}
+	}()
+
+	// Channel to signal when to close
+	done := make(chan struct{})
+
+	// Start goroutine to read incoming messages (to detect client disconnect)
+	go func() {
+		defer close(done)
+		for {
+			if _, _, err := conn.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}()
+
+	// Read from tail and send to WebSocket
+	scanner := bufio.NewScanner(stdout)
+	for scanner.Scan() {
+		select {
+		case <-done:
+			return
+		default:
+			line := scanner.Text()
+
+			// Send log line as JSON
+			conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			if err := conn.WriteJSON(map[string]string{"log": line}); err != nil {
+				log.Printf("Log WebSocket write error: %v", err)
+				return
+			}
+		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		log.Printf("Log scanner error: %v", err)
+	}
+}
+
+// sendRecentLogs sends the last N lines of the log file to the WebSocket client
+func sendRecentLogs(conn *websocket.Conn, logPath string, numLines int) error {
+	// Use tail to get recent lines
+	cmd := exec.Command("tail", "-n", fmt.Sprintf("%d", numLines), logPath)
+	output, err := cmd.Output()
+	if err != nil {
+		// If file doesn't exist yet, that's okay
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("failed to read recent logs: %v", err)
+	}
+
+	// Split output into lines and send each one
+	lines := string(output)
+	for _, line := range splitLines(lines) {
+		if line == "" {
+			continue
+		}
+
+		conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		if err := conn.WriteJSON(map[string]string{"log": line}); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// splitLines splits a string into lines, handling different line ending styles
+func splitLines(s string) []string {
+	var lines []string
+	var line string
+
+	for _, ch := range s {
+		if ch == '\n' {
+			lines = append(lines, line)
+			line = ""
+		} else if ch != '\r' {
+			line += string(ch)
+		}
+	}
+
+	if line != "" {
+		lines = append(lines, line)
+	}
+
+	return lines
 }
