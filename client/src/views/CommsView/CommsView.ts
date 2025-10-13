@@ -1,5 +1,5 @@
 import { View } from '../View';
-import { SensorData, NetworkInterfaceStats } from '../../types';
+import { SensorData, NetworkInterfaceStats, APConfig } from '../../types';
 
 /**
  * CommsView - Network interface status display
@@ -9,6 +9,7 @@ export class CommsView implements View {
   private container: HTMLElement;
   private isActive = false;
   private previousStats: Record<string, NetworkInterfaceStats> = {};
+  private apConfig: APConfig | null = null;
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -110,6 +111,8 @@ export class CommsView implements View {
           </span>
         </div>
 
+        ${name === 'p2p0' ? this.createAPConfigSection() : ''}
+
         <!-- Statistics Grid -->
         <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 15px;">
           <!-- RX Stats -->
@@ -178,6 +181,42 @@ export class CommsView implements View {
     `;
   }
 
+  private createAPConfigSection(): string {
+    if (!this.apConfig) {
+      return `
+        <div style="background: #0a0e27; border-radius: 6px; padding: 12px; margin-bottom: 15px;">
+          <div style="color: #667eea; font-size: 11px; font-weight: bold; margin-bottom: 8px; text-transform: uppercase;">Access Point Configuration</div>
+          <div style="color: #a0a0a0; font-size: 12px;">Loading...</div>
+        </div>
+      `;
+    }
+
+    return `
+      <div style="background: #0a0e27; border-radius: 6px; padding: 12px; margin-bottom: 15px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+          <div style="color: #667eea; font-size: 11px; font-weight: bold; text-transform: uppercase;">Access Point Configuration</div>
+          <button id="apConfigEditBtn" style="padding: 4px 12px; background: #667eea; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold;">
+            Edit
+          </button>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 8px;">
+          <div>
+            <span style="color: #a0a0a0; font-size: 11px;">SSID:</span>
+            <span style="color: #e0e0e0; font-size: 13px; font-family: monospace; margin-left: 8px; font-weight: bold;">
+              ${this.apConfig.ssid}
+            </span>
+          </div>
+          <div>
+            <span style="color: #a0a0a0; font-size: 11px;">Password:</span>
+            <span style="color: #e0e0e0; font-size: 13px; font-family: monospace; margin-left: 8px;">
+              ${this.apConfig.password}
+            </span>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   private updateInterfaceStats(name: string, stats: NetworkInterfaceStats): void {
     // Update packets
     const rxPacketsEl = document.getElementById(`${name}_rx_packets`);
@@ -228,10 +267,73 @@ export class CommsView implements View {
     }
   }
 
+  private async loadAPConfig(): Promise<void> {
+    try {
+      const response = await fetch('/api/ap-config');
+      if (!response.ok) throw new Error('Failed to load AP config');
+      const config: APConfig = await response.json();
+      this.apConfig = config;
+    } catch (error) {
+      console.error('Failed to load AP config:', error);
+    }
+  }
+
+  private async updateAPConfig(ssid: string, password: string): Promise<void> {
+    try {
+      const response = await fetch('/api/ap-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ssid, password }),
+      });
+
+      const result = await response.json();
+      if (!result.success) {
+        alert(`Failed to update AP config: ${result.error || 'Unknown error'}`);
+        return;
+      }
+
+      this.apConfig = result.config;
+      alert('AP configuration updated successfully! Clients will need to reconnect.');
+
+      // Reload the page after a delay to allow user to see the message
+      setTimeout(() => {
+        window.location.reload();
+      }, 2000);
+    } catch (error) {
+      console.error('Failed to update AP config:', error);
+      alert('Failed to update AP config. See console for details.');
+    }
+  }
+
+  private showAPConfigDialog(): void {
+    if (!this.apConfig) return;
+
+    const ssid = prompt('Enter new SSID (max 32 characters):', this.apConfig.ssid);
+    if (ssid === null) return; // User canceled
+
+    if (ssid.length === 0 || ssid.length > 32) {
+      alert('SSID must be between 1 and 32 characters');
+      return;
+    }
+
+    const password = prompt('Enter new password (8-63 characters):', this.apConfig.password);
+    if (password === null) return; // User canceled
+
+    if (password.length < 8 || password.length > 63) {
+      alert('Password must be between 8 and 63 characters');
+      return;
+    }
+
+    this.updateAPConfig(ssid, password);
+  }
+
   public onActivate(): void {
     this.isActive = true;
     this.container.style.display = 'block';
     console.log('CommsView activated');
+
+    // Load AP config when view is activated
+    this.loadAPConfig();
   }
 
   public onDeactivate(): void {
@@ -265,6 +367,12 @@ export class CommsView implements View {
         .join('');
       container.innerHTML = cards;
       this.previousStats = { ...networkData };
+
+      // Attach event listener for AP config edit button
+      const apEditBtn = document.getElementById('apConfigEditBtn');
+      if (apEditBtn) {
+        apEditBtn.addEventListener('click', () => this.showAPConfigDialog());
+      }
     } else {
       // Update existing cards
       for (const [name, stats] of Object.entries(networkData)) {

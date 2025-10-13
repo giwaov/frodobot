@@ -169,6 +169,9 @@ func main() {
 	// Load yaw offset from file
 	loadYawOffset()
 
+	// Load AP configuration
+	InitAPConfig()
+
 	log.Println("=== FRODOBOT WEB SERVER ===")
 	log.Printf("Version: %s | Build: %s | Git: %s", Version, BuildTime, GitHash)
 	log.Println("Reading sensor data directly from /dev/ttyS0")
@@ -558,6 +561,46 @@ func main() {
 			json.NewEncoder(w).Encode(map[string]interface{}{
 				"success":    true,
 				"yaw_offset": req.YawOffset,
+			})
+
+		default:
+			http.Error(w, `{"error":"Method not allowed"}`, http.StatusMethodNotAllowed)
+		}
+	})
+
+	// AP configuration endpoint - GET to retrieve, POST to update
+	http.HandleFunc("/api/ap-config", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		switch r.Method {
+		case "GET":
+			// Return current AP configuration
+			config, err := LoadAPConfig()
+			if err != nil {
+				http.Error(w, fmt.Sprintf(`{"error":"Failed to load AP config: %v"}`, err), http.StatusInternalServerError)
+				return
+			}
+
+			json.NewEncoder(w).Encode(config)
+
+		case "POST":
+			// Update AP configuration
+			var newConfig APConfig
+			if err := json.NewDecoder(r.Body).Decode(&newConfig); err != nil {
+				http.Error(w, fmt.Sprintf(`{"error":"Invalid request: %v"}`, err), http.StatusBadRequest)
+				return
+			}
+
+			// Save and apply configuration
+			if err := SaveAPConfig(&newConfig); err != nil {
+				http.Error(w, fmt.Sprintf(`{"error":"Failed to update AP config: %v"}`, err), http.StatusInternalServerError)
+				return
+			}
+
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"success": true,
+				"config":  newConfig,
+				"message": "AP configuration updated. Clients will need to reconnect with new credentials.",
 			})
 
 		default:

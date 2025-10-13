@@ -93,6 +93,18 @@ export interface YawOffsetResponse {
   error?: string;
 }
 
+export interface APConfig {
+  ssid: string;
+  password: string;
+}
+
+export interface APConfigResponse {
+  success: boolean;
+  config?: APConfig;
+  message?: string;
+  error?: string;
+}
+
 export const FixQualityNames: Record<number, string> = {
   0: 'Invalid',
   1: 'GPS',
