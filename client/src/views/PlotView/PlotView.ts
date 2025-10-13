@@ -47,9 +47,11 @@ export class PlotView implements View {
   private gpsAccuracyDataSeries: Map<string, XyDataSeries> = new Map();
 
   // Configuration
-  private maxDataPoints = 500; // Keep last 500 data points
-  private timeWindow = 30; // 30 seconds of data visible
+  private maxDataPoints = 500; // Keep last 500 data points in follow mode
+  private timeWindow = 30; // 30 seconds of data visible in follow mode
   private startTime = 0; // Reference time for relative timestamps
+  private followMode = true; // Follow mode vs all data mode
+  private sampleCount = 0; // Total samples received
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -60,6 +62,34 @@ export class PlotView implements View {
     // Create container structure with all plots
     this.container.innerHTML = `
       <div style="padding: 20px; background: #0a0e27; height: 100%; overflow-y: auto;">
+
+        <!-- Plot Controls -->
+        <div style="background: #151b35; padding: 15px; border-radius: 8px; margin-bottom: 20px; border: 2px solid #667eea;">
+          <div style="display: flex; align-items: center; gap: 20px; flex-wrap: wrap;">
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <button id="plotModeToggle" style="padding: 8px 16px; background: #667eea; color: white; border: none; border-radius: 4px; cursor: pointer; font-family: monospace; font-size: 12px; font-weight: bold;">
+                Follow Mode
+              </button>
+              <span style="color: #a0a0a0; font-size: 12px;">Current mode: <span id="plotModeText" style="color: #4ade80;">Follow</span></span>
+            </div>
+
+            <div id="timeWindowControl" style="display: flex; align-items: center; gap: 10px;">
+              <label style="color: #a0a0a0; font-size: 12px;">Time Window:</label>
+              <input type="range" id="timeWindowSlider" min="10" max="300" value="30" step="10" style="width: 150px;">
+              <span id="timeWindowValue" style="color: #e0e0e0; font-size: 12px; min-width: 40px;">30s</span>
+            </div>
+
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <span style="color: #a0a0a0; font-size: 12px;">Samples: <span id="sampleCount" style="color: #e0e0e0;">0</span></span>
+            </div>
+
+            <div style="margin-left: auto; display: flex; gap: 10px;">
+              <button id="plotClear" style="padding: 8px 16px; background: #dc2626; color: white; border: none; border-radius: 4px; cursor: pointer; font-family: monospace; font-size: 12px;">
+                Clear All
+              </button>
+            </div>
+          </div>
+        </div>
 
         <h2 style="color: #667eea; margin-bottom: 20px; font-size: 20px;">State Estimation & GPS Plots</h2>
 
@@ -138,11 +168,149 @@ export class PlotView implements View {
       await this.createRPMChart();
       await this.createVelocityChart();
 
+      // Setup control event listeners
+      this.setupControlListeners();
+
       this.isInitialized = true;
       console.log('SciChart plots initialized successfully');
     } catch (error) {
       console.error('Failed to initialize SciChart:', error);
     }
+  }
+
+  private setupControlListeners(): void {
+    // Mode toggle button
+    const modeToggleBtn = this.container.querySelector('#plotModeToggle') as HTMLButtonElement;
+    const modeText = this.container.querySelector('#plotModeText') as HTMLSpanElement;
+    const timeWindowControl = this.container.querySelector('#timeWindowControl') as HTMLDivElement;
+
+    if (modeToggleBtn) {
+      modeToggleBtn.addEventListener('click', () => {
+        this.followMode = !this.followMode;
+        modeToggleBtn.textContent = this.followMode ? 'Follow Mode' : 'All Data Mode';
+        modeToggleBtn.style.background = this.followMode ? '#667eea' : '#059669';
+
+        if (modeText) {
+          modeText.textContent = this.followMode ? 'Follow' : 'All Data';
+          modeText.style.color = this.followMode ? '#4ade80' : '#60a5fa';
+        }
+
+        // Show/hide time window control based on mode
+        if (timeWindowControl) {
+          timeWindowControl.style.display = this.followMode ? 'flex' : 'none';
+        }
+
+        // Update all plots to reflect mode change
+        this.updatePlotModes();
+      });
+    }
+
+    // Time window slider
+    const timeWindowSlider = this.container.querySelector('#timeWindowSlider') as HTMLInputElement;
+    const timeWindowValue = this.container.querySelector('#timeWindowValue') as HTMLSpanElement;
+
+    if (timeWindowSlider && timeWindowValue) {
+      timeWindowSlider.addEventListener('input', (e) => {
+        const target = e.target as HTMLInputElement;
+        this.timeWindow = parseInt(target.value);
+        timeWindowValue.textContent = `${this.timeWindow}s`;
+      });
+
+      timeWindowSlider.addEventListener('change', () => {
+        // Update all time-based plots with new window
+        this.updatePlotModes();
+      });
+    }
+
+    // Clear button
+    const clearBtn = this.container.querySelector('#plotClear') as HTMLButtonElement;
+    if (clearBtn) {
+      clearBtn.addEventListener('click', () => {
+        this.clearAllPlots();
+      });
+    }
+  }
+
+  private updatePlotModes(): void {
+    if (!this.isInitialized) return;
+
+    // Update 2D position plot
+    if (this.positionXYChart) {
+      const xAxis = this.positionXYChart.xAxes.get(0);
+      const yAxis = this.positionXYChart.yAxes.get(0);
+
+      if (this.followMode) {
+        // In follow mode, maintain current view
+        xAxis.autoRange = EAutoRange.Never;
+        yAxis.autoRange = EAutoRange.Never;
+      } else {
+        // In all data mode, auto-range to show everything
+        xAxis.autoRange = EAutoRange.Always;
+        yAxis.autoRange = EAutoRange.Always;
+      }
+    }
+
+    // Update all time-series plots
+    const timeSeriesCharts = [
+      this.positionTimeChart,
+      this.gpsCoordChart,
+      this.estimatedVelChart,
+      this.uncertaintyChart,
+      this.gpsAccuracyChart,
+      this.rpmChart,
+      this.velocityChart,
+    ];
+
+    for (const chart of timeSeriesCharts) {
+      if (chart) {
+        const xAxis = chart.xAxes.get(0);
+        if (xAxis) {
+          if (this.followMode) {
+            // Follow mode: use time window
+            xAxis.autoRange = EAutoRange.Never;
+            const currentTime = this.getCurrentTime();
+            if (currentTime > this.timeWindow) {
+              xAxis.visibleRange = new NumberRange(
+                currentTime - this.timeWindow,
+                currentTime
+              );
+            }
+          } else {
+            // All data mode: show everything
+            xAxis.autoRange = EAutoRange.Always;
+          }
+        }
+      }
+    }
+  }
+
+  private getCurrentTime(): number {
+    return this.startTime > 0 ? Date.now() / 1000 - this.startTime : 0;
+  }
+
+  private clearAllPlots(): void {
+    // Clear all data series
+    this.positionXYDataSeries?.clear();
+
+    this.positionTimeDataSeries.forEach(series => series.clear());
+    this.gpsCoordDataSeries.forEach(series => series.clear());
+    this.estimatedVelDataSeries.forEach(series => series.clear());
+    this.uncertaintyDataSeries?.clear();
+    this.gpsAccuracyDataSeries.forEach(series => series.clear());
+    this.rpmDataSeries.forEach(series => series.clear());
+    this.velocityDataSeries.forEach(series => series.clear());
+
+    // Reset time reference
+    this.startTime = 0;
+    this.sampleCount = 0;
+
+    // Update sample count display
+    const sampleCountEl = this.container.querySelector('#sampleCount') as HTMLSpanElement;
+    if (sampleCountEl) {
+      sampleCountEl.textContent = '0';
+    }
+
+    console.log('All plots cleared');
   }
 
   private async createPositionXYChart(): Promise<void> {
@@ -152,10 +320,10 @@ export class PlotView implements View {
     const { sciChartSurface, wasmContext } = await SciChartSurface.create(chartDiv);
     this.positionXYChart = sciChartSurface;
 
-    // X axis (meters East)
+    // X axis (meters East) - Don't auto-range constantly
     const xAxis = new NumericAxis(wasmContext, {
       axisTitle: 'X - East (m)',
-      autoRange: EAutoRange.Always,
+      autoRange: EAutoRange.Once,
       labelStyle: { color: '#a0a0a0' },
       axisTitleStyle: { color: '#a0a0a0' },
       axisBorder: { borderTop: 1, color: '#2a2e4a' },
@@ -164,10 +332,10 @@ export class PlotView implements View {
     });
     sciChartSurface.xAxes.add(xAxis);
 
-    // Y axis (meters North)
+    // Y axis (meters North) - Don't auto-range constantly
     const yAxis = new NumericAxis(wasmContext, {
       axisTitle: 'Y - North (m)',
-      autoRange: EAutoRange.Always,
+      autoRange: EAutoRange.Once,
       labelStyle: { color: '#a0a0a0' },
       axisTitleStyle: { color: '#a0a0a0' },
       axisBorder: { borderRight: 1, color: '#2a2e4a' },
@@ -744,8 +912,8 @@ export class PlotView implements View {
     if (data.est_initialized) {
       this.positionXYDataSeries.append(data.est_x, data.est_y);
 
-      // Limit data points
-      if (this.positionXYDataSeries.count() > this.maxDataPoints) {
+      // In follow mode, limit data points. In all data mode, keep everything
+      if (this.followMode && this.positionXYDataSeries.count() > this.maxDataPoints) {
         const removeCount = this.positionXYDataSeries.count() - this.maxDataPoints;
         this.positionXYDataSeries.removeRange(0, removeCount);
       }
@@ -766,7 +934,8 @@ export class PlotView implements View {
       const xSeries = this.positionTimeDataSeries.get('x');
       if (xSeries) {
         xSeries.append(relativeTime, data.est_x);
-        if (xSeries.count() > this.maxDataPoints) {
+        // Only limit data in follow mode
+        if (this.followMode && xSeries.count() > this.maxDataPoints) {
           xSeries.removeRange(0, xSeries.count() - this.maxDataPoints);
         }
       }
@@ -774,18 +943,21 @@ export class PlotView implements View {
       const ySeries = this.positionTimeDataSeries.get('y');
       if (ySeries) {
         ySeries.append(relativeTime, data.est_y);
-        if (ySeries.count() > this.maxDataPoints) {
+        // Only limit data in follow mode
+        if (this.followMode && ySeries.count() > this.maxDataPoints) {
           ySeries.removeRange(0, ySeries.count() - this.maxDataPoints);
         }
       }
 
-      // Update X axis
-      const xAxis = this.positionTimeChart.xAxes.get(0);
-      if (xAxis && relativeTime > this.timeWindow) {
-        xAxis.visibleRange = new NumberRange(
-          relativeTime - this.timeWindow,
-          relativeTime
-        );
+      // Update X axis - only in follow mode
+      if (this.followMode) {
+        const xAxis = this.positionTimeChart.xAxes.get(0);
+        if (xAxis && relativeTime > this.timeWindow) {
+          xAxis.visibleRange = new NumberRange(
+            relativeTime - this.timeWindow,
+            relativeTime
+          );
+        }
       }
     }
   }
@@ -804,7 +976,7 @@ export class PlotView implements View {
       const latSeries = this.gpsCoordDataSeries.get('lat');
       if (latSeries) {
         latSeries.append(relativeTime, data.est_lat);
-        if (latSeries.count() > this.maxDataPoints) {
+        if (this.followMode && latSeries.count() > this.maxDataPoints) {
           latSeries.removeRange(0, latSeries.count() - this.maxDataPoints);
         }
       }
@@ -813,18 +985,20 @@ export class PlotView implements View {
       const lonSeries = this.gpsCoordDataSeries.get('lon');
       if (lonSeries) {
         lonSeries.append(relativeTime, data.est_lon);
-        if (lonSeries.count() > this.maxDataPoints) {
+        if (this.followMode && lonSeries.count() > this.maxDataPoints) {
           lonSeries.removeRange(0, lonSeries.count() - this.maxDataPoints);
         }
       }
 
-      // Update X axis
-      const xAxis = this.gpsCoordChart.xAxes.get(0);
-      if (xAxis && relativeTime > this.timeWindow) {
-        xAxis.visibleRange = new NumberRange(
-          relativeTime - this.timeWindow,
-          relativeTime
-        );
+      // Update X axis - only in follow mode
+      if (this.followMode) {
+        const xAxis = this.gpsCoordChart.xAxes.get(0);
+        if (xAxis && relativeTime > this.timeWindow) {
+          xAxis.visibleRange = new NumberRange(
+            relativeTime - this.timeWindow,
+            relativeTime
+          );
+        }
       }
     }
   }
@@ -843,7 +1017,7 @@ export class PlotView implements View {
       const vxSeries = this.estimatedVelDataSeries.get('vx');
       if (vxSeries) {
         vxSeries.append(relativeTime, data.est_vx);
-        if (vxSeries.count() > this.maxDataPoints) {
+        if (this.followMode && vxSeries.count() > this.maxDataPoints) {
           vxSeries.removeRange(0, vxSeries.count() - this.maxDataPoints);
         }
       }
@@ -852,18 +1026,20 @@ export class PlotView implements View {
       const vySeries = this.estimatedVelDataSeries.get('vy');
       if (vySeries) {
         vySeries.append(relativeTime, data.est_vy);
-        if (vySeries.count() > this.maxDataPoints) {
+        if (this.followMode && vySeries.count() > this.maxDataPoints) {
           vySeries.removeRange(0, vySeries.count() - this.maxDataPoints);
         }
       }
 
-      // Update X axis
-      const xAxis = this.estimatedVelChart.xAxes.get(0);
-      if (xAxis && relativeTime > this.timeWindow) {
-        xAxis.visibleRange = new NumberRange(
-          relativeTime - this.timeWindow,
-          relativeTime
-        );
+      // Update X axis - only in follow mode
+      if (this.followMode) {
+        const xAxis = this.estimatedVelChart.xAxes.get(0);
+        if (xAxis && relativeTime > this.timeWindow) {
+          xAxis.visibleRange = new NumberRange(
+            relativeTime - this.timeWindow,
+            relativeTime
+          );
+        }
       }
     }
   }
@@ -880,19 +1056,21 @@ export class PlotView implements View {
     if (data.est_initialized) {
       this.uncertaintyDataSeries.append(relativeTime, data.est_uncertainty);
 
-      // Limit data points
-      if (this.uncertaintyDataSeries.count() > this.maxDataPoints) {
+      // Limit data points - only in follow mode
+      if (this.followMode && this.uncertaintyDataSeries.count() > this.maxDataPoints) {
         const removeCount = this.uncertaintyDataSeries.count() - this.maxDataPoints;
         this.uncertaintyDataSeries.removeRange(0, removeCount);
       }
 
-      // Update X axis
-      const xAxis = this.uncertaintyChart.xAxes.get(0);
-      if (xAxis && relativeTime > this.timeWindow) {
-        xAxis.visibleRange = new NumberRange(
-          relativeTime - this.timeWindow,
-          relativeTime
-        );
+      // Update X axis - only in follow mode
+      if (this.followMode) {
+        const xAxis = this.uncertaintyChart.xAxes.get(0);
+        if (xAxis && relativeTime > this.timeWindow) {
+          xAxis.visibleRange = new NumberRange(
+            relativeTime - this.timeWindow,
+            relativeTime
+          );
+        }
       }
     }
   }
@@ -910,7 +1088,7 @@ export class PlotView implements View {
     const hpeSeries = this.gpsAccuracyDataSeries.get('hpe');
     if (hpeSeries) {
       hpeSeries.append(relativeTime, data.hpe);
-      if (hpeSeries.count() > this.maxDataPoints) {
+      if (this.followMode && hpeSeries.count() > this.maxDataPoints) {
         hpeSeries.removeRange(0, hpeSeries.count() - this.maxDataPoints);
       }
     }
@@ -919,18 +1097,20 @@ export class PlotView implements View {
     const hdopSeries = this.gpsAccuracyDataSeries.get('hdop');
     if (hdopSeries) {
       hdopSeries.append(relativeTime, data.hdop);
-      if (hdopSeries.count() > this.maxDataPoints) {
+      if (this.followMode && hdopSeries.count() > this.maxDataPoints) {
         hdopSeries.removeRange(0, hdopSeries.count() - this.maxDataPoints);
       }
     }
 
-    // Update X axis
-    const xAxis = this.gpsAccuracyChart.xAxes.get(0);
-    if (xAxis && relativeTime > this.timeWindow) {
-      xAxis.visibleRange = new NumberRange(
-        relativeTime - this.timeWindow,
-        relativeTime
-      );
+    // Update X axis - only in follow mode
+    if (this.followMode) {
+      const xAxis = this.gpsAccuracyChart.xAxes.get(0);
+      if (xAxis && relativeTime > this.timeWindow) {
+        xAxis.visibleRange = new NumberRange(
+          relativeTime - this.timeWindow,
+          relativeTime
+        );
+      }
     }
   }
 
@@ -952,19 +1132,22 @@ export class PlotView implements View {
         if (series) {
           series.append(relativeTime, rpmData[index]);
 
-          if (series.count() > this.maxDataPoints) {
+          if (this.followMode && series.count() > this.maxDataPoints) {
             const removeCount = series.count() - this.maxDataPoints;
             series.removeRange(0, removeCount);
           }
         }
       });
 
-      const xAxis = this.rpmChart.xAxes.get(0);
-      if (xAxis && relativeTime > this.timeWindow) {
-        xAxis.visibleRange = new NumberRange(
-          relativeTime - this.timeWindow,
-          relativeTime
-        );
+      // Update X axis - only in follow mode
+      if (this.followMode) {
+        const xAxis = this.rpmChart.xAxes.get(0);
+        if (xAxis && relativeTime > this.timeWindow) {
+          xAxis.visibleRange = new NumberRange(
+            relativeTime - this.timeWindow,
+            relativeTime
+          );
+        }
       }
     }
   }
@@ -982,7 +1165,7 @@ export class PlotView implements View {
     if (linearSeries) {
       linearSeries.append(relativeTime, data.odom_linear_vel);
 
-      if (linearSeries.count() > this.maxDataPoints) {
+      if (this.followMode && linearSeries.count() > this.maxDataPoints) {
         const removeCount = linearSeries.count() - this.maxDataPoints;
         linearSeries.removeRange(0, removeCount);
       }
@@ -992,18 +1175,21 @@ export class PlotView implements View {
     if (angularSeries) {
       angularSeries.append(relativeTime, data.odom_angular_vel);
 
-      if (angularSeries.count() > this.maxDataPoints) {
+      if (this.followMode && angularSeries.count() > this.maxDataPoints) {
         const removeCount = angularSeries.count() - this.maxDataPoints;
         angularSeries.removeRange(0, removeCount);
       }
     }
 
-    const xAxis = this.velocityChart.xAxes.get(0);
-    if (xAxis && relativeTime > this.timeWindow) {
-      xAxis.visibleRange = new NumberRange(
-        relativeTime - this.timeWindow,
-        relativeTime
-      );
+    // Update X axis - only in follow mode
+    if (this.followMode) {
+      const xAxis = this.velocityChart.xAxes.get(0);
+      if (xAxis && relativeTime > this.timeWindow) {
+        xAxis.visibleRange = new NumberRange(
+          relativeTime - this.timeWindow,
+          relativeTime
+        );
+      }
     }
   }
 
@@ -1028,6 +1214,13 @@ export class PlotView implements View {
 
   public onDataUpdate(data: SensorData): void {
     if (!this.isActive || !this.isInitialized) return;
+
+    // Increment sample count and update display
+    this.sampleCount++;
+    const sampleCountEl = this.container.querySelector('#sampleCount') as HTMLSpanElement;
+    if (sampleCountEl) {
+      sampleCountEl.textContent = this.sampleCount.toString();
+    }
 
     // Update all plots
     this.updatePositionXYPlot(data);
