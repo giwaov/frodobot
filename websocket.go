@@ -131,6 +131,10 @@ func getSensorData() (*SensorData, error) {
 		data.EstInitialized = false
 	}
 
+	// Add network interface statistics
+	networkStats := GetNetworkStats()
+	data.Network = networkStats.Interfaces
+
 	return data, nil
 }
 

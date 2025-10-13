@@ -5,6 +5,20 @@ export interface SatelliteSNR {
   azimuth: number;
 }
 
+export interface NetworkInterfaceStats {
+  name: string;
+  ip: string;
+  state: string;
+  rx_bytes: number;
+  tx_bytes: number;
+  rx_packets: number;
+  tx_packets: number;
+  rx_errors: number;
+  tx_errors: number;
+  rx_dropped: number;
+  tx_dropped: number;
+}
+
 export interface SensorData {
   battery: number;
   voltage: number;
@@ -51,6 +65,7 @@ export interface SensorData {
   est_lon: number;
   est_uncertainty: number;
   est_initialized: boolean;
+  network: Record<string, NetworkInterfaceStats>;
 }
 
 export interface RTKStatus {

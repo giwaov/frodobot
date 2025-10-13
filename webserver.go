@@ -72,10 +72,12 @@ type SensorData struct {
 	EstLon         float64 `json:"est_lon"`          // Estimated longitude in degrees
 	EstUncertainty float64 `json:"est_uncertainty"`  // Position uncertainty (std dev) in meters
 	EstInitialized bool    `json:"est_initialized"`  // Whether state estimator is initialized
+	// Network interface stats
+	Network map[string]NetworkInterfaceStats `json:"network"` // Network interface statistics
 }
 
 // Stats tracking
-type Stats struct {
+type Stats struct{
 	PacketsLast10s int
 	ErrorsLast10s  int
 	DataRateHz     float64
@@ -184,6 +186,10 @@ func main() {
 	// Initialize state estimator (will be initialized with first GPS fix)
 	stateEstimator = estimation.NewStateEstimator()
 	log.Println("State estimator initialized (waiting for first GPS fix)")
+
+	// Start network interface monitoring
+	startNetworkMonitor()
+	log.Println("Network interface monitoring started")
 
 	startHardwareReader()
 	time.Sleep(time.Second * 2) // Wait for initial data

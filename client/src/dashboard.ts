@@ -3,6 +3,7 @@ import { ThreeView } from './views/ThreeView';
 import { MapView } from './views/MapView';
 import { PlotView } from './views/PlotView';
 import { LogView } from './views/LogView';
+import { CommsView } from './views/CommsView';
 import { WebSocketConnection } from './websocket';
 import { DashboardUI } from './ui';
 import type { SensorData, RTKStatus, YawOffsetResponse } from './types';
@@ -14,6 +15,7 @@ class Dashboard {
   private mapView: MapView;
   private plotView: PlotView;
   private logView: LogView;
+  private commsView: CommsView;
   private wsConnection: WebSocketConnection;
   private ui: DashboardUI;
   private yawOffset = 0;
@@ -41,6 +43,11 @@ class Dashboard {
     const logContainer = document.getElementById('logView') as HTMLElement;
     this.logView = new LogView(logContainer);
     this.viewManager.registerView('logs', this.logView);
+
+    // Initialize comms view
+    const commsContainer = document.getElementById('commsView') as HTMLElement;
+    this.commsView = new CommsView(commsContainer);
+    this.viewManager.registerView('comms', this.commsView);
 
     // Expose for debugging
     (window as any).dashboard = this;

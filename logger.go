@@ -87,6 +87,8 @@ func generateKeyMap() []string {
 		// State estimation fields (fused sensor data)
 		"est_x", "est_y", "est_vx", "est_vy", "est_theta", "est_theta_deg",
 		"est_lat", "est_lon", "est_uncertainty", "est_initialized",
+		// Network interface stats
+		"network",
 	}
 }
 
@@ -140,6 +142,7 @@ func sensorDataToArray(data *SensorData, keyMap []string) []interface{} {
 	arr[42] = data.EstLon
 	arr[43] = data.EstUncertainty
 	arr[44] = data.EstInitialized
+	arr[45] = data.Network
 
 	return arr
 }
