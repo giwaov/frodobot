@@ -1,5 +1,5 @@
 import { View } from '../View';
-import { SensorData, NetworkInterfaceStats, APConfig } from '../../types';
+import { SensorData, NetworkInterfaceStats, APConfig, WiFiStatus, WiFiNetwork } from '../../types';
 
 /**
  * CommsView - Network interface status display
@@ -10,6 +10,8 @@ export class CommsView implements View {
   private isActive = false;
   private previousStats: Record<string, NetworkInterfaceStats> = {};
   private apConfig: APConfig | null = null;
+  private wifiStatus: WiFiStatus | null = null;
+  private wifiScanInProgress = false;
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -112,6 +114,7 @@ export class CommsView implements View {
         </div>
 
         ${name === 'p2p0' ? this.createAPConfigSection() : ''}
+        ${name === 'wlan0' ? this.createWiFiStatusSection() : ''}
 
         <!-- Statistics Grid -->
         <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 15px;">
@@ -217,6 +220,89 @@ export class CommsView implements View {
     `;
   }
 
+  private createWiFiStatusSection(): string {
+    if (!this.wifiStatus) {
+      return `
+        <div style="background: #0a0e27; border-radius: 6px; padding: 12px; margin-bottom: 15px;">
+          <div style="color: #667eea; font-size: 11px; font-weight: bold; margin-bottom: 8px; text-transform: uppercase;">WiFi Client Status</div>
+          <div style="color: #a0a0a0; font-size: 12px;">Loading...</div>
+        </div>
+      `;
+    }
+
+    const signalBars = this.getSignalBars(this.wifiStatus.quality);
+    const signalColor = this.getSignalColor(this.wifiStatus.quality);
+
+    return `
+      <div style="background: #0a0e27; border-radius: 6px; padding: 12px; margin-bottom: 15px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+          <div style="color: #667eea; font-size: 11px; font-weight: bold; text-transform: uppercase;">WiFi Client Status</div>
+          <div style="display: flex; gap: 8px;">
+            <button id="wifiScanBtn" style="padding: 4px 12px; background: #667eea; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold;">
+              Scan Networks
+            </button>
+          </div>
+        </div>
+
+        ${this.wifiStatus.connected ? `
+          <div style="display: flex; flex-direction: column; gap: 8px;">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <div>
+                <span style="color: #a0a0a0; font-size: 11px;">Connected to:</span>
+                <span style="color: #4ade80; font-size: 13px; font-family: monospace; margin-left: 8px; font-weight: bold;">
+                  ${this.wifiStatus.ssid}
+                </span>
+              </div>
+              <div style="display: flex; align-items: center; gap: 4px;">
+                <span style="color: ${signalColor}; font-size: 16px;">${signalBars}</span>
+                <span style="color: ${signalColor}; font-size: 11px; font-weight: bold;">${this.wifiStatus.quality}%</span>
+              </div>
+            </div>
+            <div>
+              <span style="color: #a0a0a0; font-size: 11px;">Signal:</span>
+              <span style="color: #e0e0e0; font-size: 13px; font-family: monospace; margin-left: 8px;">
+                ${this.wifiStatus.signal} dBm
+              </span>
+            </div>
+            <div>
+              <span style="color: #a0a0a0; font-size: 11px;">Link Speed:</span>
+              <span style="color: #e0e0e0; font-size: 13px; font-family: monospace; margin-left: 8px;">
+                ${this.wifiStatus.link_speed} Mbps
+              </span>
+            </div>
+            <div>
+              <span style="color: #a0a0a0; font-size: 11px;">Frequency:</span>
+              <span style="color: #e0e0e0; font-size: 13px; font-family: monospace; margin-left: 8px;">
+                ${this.wifiStatus.frequency} MHz
+              </span>
+            </div>
+          </div>
+        ` : `
+          <div style="color: #fbbf24; font-size: 12px; margin-bottom: 12px;">
+            Not connected to any network
+          </div>
+          <div style="color: #a0a0a0; font-size: 11px;">
+            Click "Scan Networks" to view available WiFi networks and connect.
+          </div>
+        `}
+      </div>
+    `;
+  }
+
+  private getSignalBars(quality: number): string {
+    if (quality >= 75) return '▂▄▆█';
+    if (quality >= 50) return '▂▄▆';
+    if (quality >= 25) return '▂▄';
+    return '▂';
+  }
+
+  private getSignalColor(quality: number): string {
+    if (quality >= 75) return '#4ade80';
+    if (quality >= 50) return '#60a5fa';
+    if (quality >= 25) return '#fbbf24';
+    return '#ef4444';
+  }
+
   private updateInterfaceStats(name: string, stats: NetworkInterfaceStats): void {
     // Update packets
     const rxPacketsEl = document.getElementById(`${name}_rx_packets`);
@@ -308,23 +394,345 @@ export class CommsView implements View {
   private showAPConfigDialog(): void {
     if (!this.apConfig) return;
 
-    const ssid = prompt('Enter new SSID (max 32 characters):', this.apConfig.ssid);
-    if (ssid === null) return; // User canceled
+    const dialog = document.createElement('div');
+    dialog.id = 'apConfigDialog';
+    dialog.style.cssText = 'position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.8); display: flex; align-items: center; justify-content: center; z-index: 10000;';
 
-    if (ssid.length === 0 || ssid.length > 32) {
-      alert('SSID must be between 1 and 32 characters');
+    dialog.innerHTML = `
+      <div style="background: #0a0e27; border: 2px solid #667eea; border-radius: 12px; padding: 24px; max-width: 500px; width: 90%;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
+          <h3 style="color: #667eea; margin: 0; font-size: 20px;">Configure Access Point</h3>
+          <button id="closeAPConfigDialog" style="background: transparent; border: none; color: #ef4444; font-size: 24px; cursor: pointer; padding: 0; width: 32px; height: 32px;">×</button>
+        </div>
+
+        <div style="background: #151b35; padding: 16px; border-radius: 8px; margin-bottom: 20px;">
+          <div style="color: #a0a0a0; font-size: 12px; margin-bottom: 8px;">Current Configuration</div>
+          <div style="display: flex; flex-direction: column; gap: 6px;">
+            <div>
+              <span style="color: #667eea; font-size: 11px; font-weight: bold;">SSID:</span>
+              <span style="color: #e0e0e0; font-size: 13px; font-family: monospace; margin-left: 8px;">${this.apConfig.ssid}</span>
+            </div>
+            <div>
+              <span style="color: #667eea; font-size: 11px; font-weight: bold;">Password:</span>
+              <span style="color: #e0e0e0; font-size: 13px; font-family: monospace; margin-left: 8px;">${this.apConfig.password}</span>
+            </div>
+          </div>
+        </div>
+
+        <div style="margin-bottom: 16px;">
+          <label style="color: #a0a0a0; font-size: 12px; display: block; margin-bottom: 8px;">Network Name (SSID)</label>
+          <input type="text" id="apSSID" value="${this.apConfig.ssid}" maxlength="32" style="width: 100%; padding: 10px; background: #151b35; border: 2px solid #667eea; border-radius: 6px; color: #e0e0e0; font-size: 14px; box-sizing: border-box; font-family: monospace;" placeholder="Enter SSID (max 32 characters)" />
+          <div style="color: #a0a0a0; font-size: 10px; margin-top: 4px;">Maximum 32 characters</div>
+        </div>
+
+        <div style="margin-bottom: 20px;">
+          <label style="color: #a0a0a0; font-size: 12px; display: block; margin-bottom: 8px;">Password</label>
+          <input type="text" id="apPassword" value="${this.apConfig.password}" maxlength="63" style="width: 100%; padding: 10px; background: #151b35; border: 2px solid #667eea; border-radius: 6px; color: #e0e0e0; font-size: 14px; box-sizing: border-box; font-family: monospace;" placeholder="Enter password (8-63 characters)" />
+          <div style="color: #a0a0a0; font-size: 10px; margin-top: 4px;">Minimum 8 characters, maximum 63 characters</div>
+        </div>
+
+        <div style="background: #fbbf2420; border: 1px solid #fbbf24; border-radius: 6px; padding: 12px; margin-bottom: 20px;">
+          <div style="color: #fbbf24; font-size: 12px; font-weight: bold; margin-bottom: 4px;">⚠️ Warning</div>
+          <div style="color: #a0a0a0; font-size: 11px;">
+            Changing the Access Point configuration will disconnect all connected clients. You will need to reconnect using the new credentials.
+          </div>
+        </div>
+
+        <div style="display: flex; gap: 12px; justify-content: flex-end;">
+          <button id="cancelAPConfig" style="padding: 10px 20px; background: #ef4444; color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 14px; font-weight: bold;">
+            Cancel
+          </button>
+          <button id="saveAPConfig" style="padding: 10px 20px; background: #667eea; color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 14px; font-weight: bold;">
+            Save Changes
+          </button>
+        </div>
+      </div>
+    `;
+
+    document.body.appendChild(dialog);
+
+    const closeBtn = document.getElementById('closeAPConfigDialog');
+    const cancelBtn = document.getElementById('cancelAPConfig');
+    const saveBtn = document.getElementById('saveAPConfig');
+    const ssidInput = document.getElementById('apSSID') as HTMLInputElement;
+    const passwordInput = document.getElementById('apPassword') as HTMLInputElement;
+
+    const closeDialog = () => {
+      document.body.removeChild(dialog);
+    };
+
+    if (closeBtn) closeBtn.addEventListener('click', closeDialog);
+    if (cancelBtn) cancelBtn.addEventListener('click', closeDialog);
+
+    if (saveBtn) {
+      saveBtn.addEventListener('click', () => {
+        const newSSID = ssidInput.value.trim();
+        const newPassword = passwordInput.value;
+
+        // Validate SSID
+        if (newSSID.length === 0 || newSSID.length > 32) {
+          alert('SSID must be between 1 and 32 characters');
+          ssidInput.focus();
+          return;
+        }
+
+        // Validate password
+        if (newPassword.length < 8 || newPassword.length > 63) {
+          alert('Password must be between 8 and 63 characters');
+          passwordInput.focus();
+          return;
+        }
+
+        closeDialog();
+        this.updateAPConfig(newSSID, newPassword);
+      });
+    }
+
+    // Focus SSID input and select all
+    if (ssidInput) {
+      setTimeout(() => {
+        ssidInput.focus();
+        ssidInput.select();
+      }, 100);
+    }
+  }
+
+  private async scanWiFiNetworks(): Promise<WiFiNetwork[]> {
+    try {
+      const response = await fetch('/api/wifi/scan');
+      if (!response.ok) throw new Error('Failed to scan WiFi networks');
+      const result = await response.json();
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to scan');
+      }
+      return result.networks || [];
+    } catch (error) {
+      console.error('Failed to scan WiFi networks:', error);
+      throw error;
+    }
+  }
+
+  private async connectToWiFi(ssid: string, password: string): Promise<void> {
+    try {
+      const response = await fetch('/api/wifi/connect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ssid, password, key_mgmt: password ? 'WPA-PSK' : 'NONE' }),
+      });
+
+      const result = await response.json();
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to connect');
+      }
+
+      alert(`Connecting to ${ssid}... WiFi status will update automatically via telemetry.`);
+      // WiFi status will be updated automatically from telemetry
+    } catch (error) {
+      console.error('Failed to connect to WiFi:', error);
+      throw error;
+    }
+  }
+
+  private async showWiFiScanDialog(): Promise<void> {
+    if (this.wifiScanInProgress) {
+      alert('WiFi scan already in progress...');
       return;
     }
 
-    const password = prompt('Enter new password (8-63 characters):', this.apConfig.password);
-    if (password === null) return; // User canceled
+    this.wifiScanInProgress = true;
 
-    if (password.length < 8 || password.length > 63) {
-      alert('Password must be between 8 and 63 characters');
-      return;
+    try {
+      // Show scanning message
+      const scanBtn = document.getElementById('wifiScanBtn');
+      if (scanBtn) {
+        scanBtn.textContent = 'Scanning...';
+        (scanBtn as HTMLButtonElement).disabled = true;
+      }
+
+      const networks = await this.scanWiFiNetworks();
+
+      if (networks.length === 0) {
+        alert('No WiFi networks found');
+        return;
+      }
+
+      // Sort by signal quality (strongest first)
+      networks.sort((a, b) => b.quality - a.quality);
+
+      // Create network list HTML
+      const networkListHtml = networks.map((network, index) => {
+        const signalBars = this.getSignalBars(network.quality);
+        const signalColor = this.getSignalColor(network.quality);
+        const secureIcon = network.is_secure ? '🔒' : '🔓';
+
+        return `
+          <div data-network-index="${index}" style="background: #151b35; padding: 12px; margin-bottom: 8px; border-radius: 6px; cursor: pointer; border: 2px solid transparent; transition: border-color 0.2s;">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <div style="flex: 1;">
+                <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 4px;">
+                  <span style="font-size: 14px;">${secureIcon}</span>
+                  <span style="color: #e0e0e0; font-size: 14px; font-weight: bold;">${network.ssid}</span>
+                </div>
+                <div style="color: #a0a0a0; font-size: 11px; font-family: monospace;">
+                  ${network.frequency} MHz • ${network.signal} dBm
+                </div>
+              </div>
+              <div style="display: flex; align-items: center; gap: 6px;">
+                <span style="color: ${signalColor}; font-size: 14px;">${signalBars}</span>
+                <span style="color: ${signalColor}; font-size: 12px; font-weight: bold;">${network.quality}%</span>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      // Create dialog
+      const dialog = document.createElement('div');
+      dialog.id = 'wifiScanDialog';
+      dialog.style.cssText = 'position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.8); display: flex; align-items: center; justify-content: center; z-index: 10000;';
+      dialog.innerHTML = `
+        <div style="background: #0a0e27; border: 2px solid #667eea; border-radius: 12px; padding: 24px; max-width: 600px; width: 90%; max-height: 80vh; overflow-y: auto;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
+            <h3 style="color: #667eea; margin: 0; font-size: 20px;">Available WiFi Networks</h3>
+            <button id="closeScanDialog" style="background: transparent; border: none; color: #ef4444; font-size: 24px; cursor: pointer; padding: 0; width: 32px; height: 32px;">×</button>
+          </div>
+          <div style="color: #a0a0a0; font-size: 12px; margin-bottom: 16px;">
+            Click on a network to connect
+          </div>
+          <div id="networkList">
+            ${networkListHtml}
+          </div>
+        </div>
+      `;
+
+      document.body.appendChild(dialog);
+
+      // Add event listeners
+      const closeBtn = document.getElementById('closeScanDialog');
+      if (closeBtn) {
+        closeBtn.addEventListener('click', () => {
+          document.body.removeChild(dialog);
+        });
+      }
+
+      // Add click handlers for each network
+      networks.forEach((network, index) => {
+        const networkEl = dialog.querySelector(`[data-network-index="${index}"]`);
+        if (networkEl) {
+          networkEl.addEventListener('mouseenter', () => {
+            (networkEl as HTMLElement).style.borderColor = '#667eea';
+          });
+          networkEl.addEventListener('mouseleave', () => {
+            (networkEl as HTMLElement).style.borderColor = 'transparent';
+          });
+          networkEl.addEventListener('click', () => {
+            document.body.removeChild(dialog);
+            this.showConnectDialog(network);
+          });
+        }
+      });
+
+    } catch (error) {
+      alert(`Failed to scan WiFi networks: ${error}`);
+    } finally {
+      this.wifiScanInProgress = false;
+      const scanBtn = document.getElementById('wifiScanBtn');
+      if (scanBtn) {
+        scanBtn.textContent = 'Scan Networks';
+        (scanBtn as HTMLButtonElement).disabled = false;
+      }
+    }
+  }
+
+  private showConnectDialog(network: WiFiNetwork): void {
+    const dialog = document.createElement('div');
+    dialog.id = 'wifiConnectDialog';
+    dialog.style.cssText = 'position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.8); display: flex; align-items: center; justify-content: center; z-index: 10000;';
+
+    const signalBars = this.getSignalBars(network.quality);
+    const signalColor = this.getSignalColor(network.quality);
+
+    dialog.innerHTML = `
+      <div style="background: #0a0e27; border: 2px solid #667eea; border-radius: 12px; padding: 24px; max-width: 500px; width: 90%;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
+          <h3 style="color: #667eea; margin: 0; font-size: 20px;">Connect to WiFi</h3>
+          <button id="closeConnectDialog" style="background: transparent; border: none; color: #ef4444; font-size: 24px; cursor: pointer; padding: 0; width: 32px; height: 32px;">×</button>
+        </div>
+
+        <div style="background: #151b35; padding: 16px; border-radius: 8px; margin-bottom: 20px;">
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <div>
+              <div style="color: #e0e0e0; font-size: 16px; font-weight: bold; margin-bottom: 8px;">${network.ssid}</div>
+              <div style="color: #a0a0a0; font-size: 12px;">${network.frequency} MHz • ${network.is_secure ? 'Secured' : 'Open'}</div>
+            </div>
+            <div style="display: flex; align-items: center; gap: 6px;">
+              <span style="color: ${signalColor}; font-size: 16px;">${signalBars}</span>
+              <span style="color: ${signalColor}; font-size: 12px; font-weight: bold;">${network.quality}%</span>
+            </div>
+          </div>
+        </div>
+
+        ${network.is_secure ? `
+          <div style="margin-bottom: 20px;">
+            <label style="color: #a0a0a0; font-size: 12px; display: block; margin-bottom: 8px;">Password</label>
+            <input type="password" id="wifiPassword" style="width: 100%; padding: 10px; background: #151b35; border: 2px solid #667eea; border-radius: 6px; color: #e0e0e0; font-size: 14px; box-sizing: border-box;" placeholder="Enter WiFi password" />
+          </div>
+        ` : `
+          <div style="color: #4ade80; font-size: 12px; margin-bottom: 20px; padding: 10px; background: #4ade8020; border-radius: 6px;">
+            This is an open network and does not require a password.
+          </div>
+        `}
+
+        <div style="display: flex; gap: 12px; justify-content: flex-end;">
+          <button id="cancelConnect" style="padding: 10px 20px; background: #ef4444; color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 14px; font-weight: bold;">
+            Cancel
+          </button>
+          <button id="confirmConnect" style="padding: 10px 20px; background: #667eea; color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 14px; font-weight: bold;">
+            Connect
+          </button>
+        </div>
+      </div>
+    `;
+
+    document.body.appendChild(dialog);
+
+    const closeBtn = document.getElementById('closeConnectDialog');
+    const cancelBtn = document.getElementById('cancelConnect');
+    const connectBtn = document.getElementById('confirmConnect');
+
+    const closeDialog = () => {
+      document.body.removeChild(dialog);
+    };
+
+    if (closeBtn) closeBtn.addEventListener('click', closeDialog);
+    if (cancelBtn) cancelBtn.addEventListener('click', closeDialog);
+
+    if (connectBtn) {
+      connectBtn.addEventListener('click', async () => {
+        const passwordInput = document.getElementById('wifiPassword') as HTMLInputElement;
+        const password = network.is_secure ? (passwordInput?.value || '') : '';
+
+        if (network.is_secure && password.length < 8) {
+          alert('Password must be at least 8 characters');
+          return;
+        }
+
+        try {
+          closeDialog();
+          await this.connectToWiFi(network.ssid, password);
+        } catch (error) {
+          alert(`Failed to connect: ${error}`);
+        }
+      });
     }
 
-    this.updateAPConfig(ssid, password);
+    // Focus password input if present
+    if (network.is_secure) {
+      const passwordInput = document.getElementById('wifiPassword') as HTMLInputElement;
+      if (passwordInput) {
+        setTimeout(() => passwordInput.focus(), 100);
+      }
+    }
   }
 
   public onActivate(): void {
@@ -332,7 +740,7 @@ export class CommsView implements View {
     this.container.style.display = 'block';
     console.log('CommsView activated');
 
-    // Load AP config when view is activated
+    // Load AP config when view is activated (WiFi status comes from telemetry)
     this.loadAPConfig();
   }
 
@@ -347,17 +755,25 @@ export class CommsView implements View {
     const networkData = data.network;
     if (!networkData) return;
 
+    // Update WiFi status from telemetry
+    const wifiChanged = !this.wifiStatus ||
+                        this.wifiStatus.connected !== data.wifi.connected ||
+                        this.wifiStatus.ssid !== data.wifi.ssid ||
+                        this.wifiStatus.quality !== data.wifi.quality;
+    this.wifiStatus = data.wifi;
+
     const container = document.getElementById('networkInterfaces');
     if (!container) return;
 
     // Define the order of interfaces
     const interfaceOrder = ['wlan0', 'p2p0', 'wwan0'];
 
-    // Check if we need to recreate the interface cards (first render or structure changed)
+    // Check if we need to recreate the interface cards (first render or structure changed or WiFi changed)
     const existingInterfaces = Object.keys(this.previousStats);
     const currentInterfaces = Object.keys(networkData);
     const needsRecreate = existingInterfaces.length === 0 ||
-                          !interfaceOrder.every(name => currentInterfaces.includes(name));
+                          !interfaceOrder.every(name => currentInterfaces.includes(name)) ||
+                          wifiChanged;
 
     if (needsRecreate) {
       // Recreate all interface cards in the specified order
@@ -368,10 +784,15 @@ export class CommsView implements View {
       container.innerHTML = cards;
       this.previousStats = { ...networkData };
 
-      // Attach event listener for AP config edit button
+      // Attach event listeners for buttons
       const apEditBtn = document.getElementById('apConfigEditBtn');
       if (apEditBtn) {
         apEditBtn.addEventListener('click', () => this.showAPConfigDialog());
+      }
+
+      const wifiScanBtn = document.getElementById('wifiScanBtn');
+      if (wifiScanBtn) {
+        wifiScanBtn.addEventListener('click', () => this.showWiFiScanDialog());
       }
     } else {
       // Update existing cards

@@ -135,6 +135,9 @@ func getSensorData() (*SensorData, error) {
 	networkStats := GetNetworkStats()
 	data.Network = networkStats.Interfaces
 
+	// Add WiFi client status
+	data.WiFi = GetCurrentWiFiStatus()
+
 	return data, nil
 }
 

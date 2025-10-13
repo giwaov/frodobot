@@ -66,6 +66,7 @@ export interface SensorData {
   est_uncertainty: number;
   est_initialized: boolean;
   network: Record<string, NetworkInterfaceStats>;
+  wifi: WiFiStatus;
 }
 
 export interface RTKStatus {
@@ -101,6 +102,46 @@ export interface APConfig {
 export interface APConfigResponse {
   success: boolean;
   config?: APConfig;
+  message?: string;
+  error?: string;
+}
+
+export interface WiFiNetwork {
+  ssid: string;
+  bssid: string;
+  frequency: number;
+  signal: number;        // Signal strength in dBm (-100 to 0)
+  quality: number;       // Signal quality 0-100%
+  flags: string;         // Security flags (WPA2, WPA, WEP, etc.)
+  is_secure: boolean;    // Whether network requires password
+}
+
+export interface WiFiStatus {
+  connected: boolean;
+  ssid: string;
+  bssid: string;
+  ip: string;
+  signal: number;        // Signal strength in dBm
+  quality: number;       // Signal quality 0-100%
+  link_speed: number;    // Mbps
+  frequency: number;     // MHz
+  state: string;         // COMPLETED, SCANNING, INACTIVE, etc.
+}
+
+export interface WiFiConfig {
+  ssid: string;
+  password: string;
+  key_mgmt: string;      // WPA-PSK, WPA-EAP, NONE
+}
+
+export interface WiFiScanResponse {
+  success: boolean;
+  networks?: WiFiNetwork[];
+  error?: string;
+}
+
+export interface WiFiConnectResponse {
+  success: boolean;
   message?: string;
   error?: string;
 }

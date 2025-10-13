@@ -74,6 +74,8 @@ type SensorData struct {
 	EstInitialized bool    `json:"est_initialized"`  // Whether state estimator is initialized
 	// Network interface stats
 	Network map[string]NetworkInterfaceStats `json:"network"` // Network interface statistics
+	// WiFi client status
+	WiFi WiFiStatus `json:"wifi"` // WiFi client connection status
 }
 
 // Stats tracking
@@ -193,6 +195,10 @@ func main() {
 	// Start network interface monitoring
 	startNetworkMonitor()
 	log.Println("Network interface monitoring started")
+
+	// Start WiFi status monitoring
+	go UpdateWiFiStatus()
+	log.Println("WiFi status monitoring started")
 
 	startHardwareReader()
 	time.Sleep(time.Second * 2) // Wait for initial data
@@ -606,6 +612,89 @@ func main() {
 		default:
 			http.Error(w, `{"error":"Method not allowed"}`, http.StatusMethodNotAllowed)
 		}
+	})
+
+	// WiFi scan endpoint - scan for available networks
+	http.HandleFunc("/api/wifi/scan", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		if r.Method != "GET" && r.Method != "POST" {
+			http.Error(w, `{"error":"Method not allowed"}`, http.StatusMethodNotAllowed)
+			return
+		}
+
+		networks, err := ScanWiFiNetworks()
+		if err != nil {
+			http.Error(w, fmt.Sprintf(`{"error":"Failed to scan WiFi networks: %v"}`, err), http.StatusInternalServerError)
+			return
+		}
+
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"success":  true,
+			"networks": networks,
+		})
+	})
+
+	// WiFi status endpoint - get current connection status
+	http.HandleFunc("/api/wifi/status", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		if r.Method != "GET" {
+			http.Error(w, `{"error":"Method not allowed"}`, http.StatusMethodNotAllowed)
+			return
+		}
+
+		status := GetCurrentWiFiStatus()
+		json.NewEncoder(w).Encode(status)
+	})
+
+	// WiFi connect endpoint - connect to a network
+	http.HandleFunc("/api/wifi/connect", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		if r.Method != "POST" {
+			http.Error(w, `{"error":"Method not allowed"}`, http.StatusMethodNotAllowed)
+			return
+		}
+
+		var req struct {
+			SSID     string `json:"ssid"`
+			Password string `json:"password"`
+			KeyMgmt  string `json:"key_mgmt"`
+		}
+
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, fmt.Sprintf(`{"error":"Invalid request: %v"}`, err), http.StatusBadRequest)
+			return
+		}
+
+		if err := ConnectToWiFi(req.SSID, req.Password, req.KeyMgmt); err != nil {
+			http.Error(w, fmt.Sprintf(`{"error":"Failed to connect to WiFi: %v"}`, err), http.StatusInternalServerError)
+			return
+		}
+
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"success": true,
+			"message": "Connecting to WiFi network. This may take a few seconds.",
+		})
+	})
+
+	// WiFi config endpoint - get saved WiFi configuration
+	http.HandleFunc("/api/wifi/config", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		if r.Method != "GET" {
+			http.Error(w, `{"error":"Method not allowed"}`, http.StatusMethodNotAllowed)
+			return
+		}
+
+		config, err := GetSavedWiFiConfig()
+		if err != nil {
+			http.Error(w, fmt.Sprintf(`{"error":"Failed to get WiFi config: %v"}`, err), http.StatusInternalServerError)
+			return
+		}
+
+		json.NewEncoder(w).Encode(config)
 	})
 
 	// Static file serving for audio recordings

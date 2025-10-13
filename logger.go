@@ -89,6 +89,8 @@ func generateKeyMap() []string {
 		"est_lat", "est_lon", "est_uncertainty", "est_initialized",
 		// Network interface stats
 		"network",
+		// WiFi client status
+		"wifi",
 	}
 }
 
@@ -143,6 +145,7 @@ func sensorDataToArray(data *SensorData, keyMap []string) []interface{} {
 	arr[43] = data.EstUncertainty
 	arr[44] = data.EstInitialized
 	arr[45] = data.Network
+	arr[46] = data.WiFi
 
 	return arr
 }
