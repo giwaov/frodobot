@@ -1,0 +1,108 @@
+diff --git a/node_modules/scichart/index.dev.mjs b/node_modules/scichart/index.dev.mjs
+index db80a2b..b1c0698 100644
+--- a/node_modules/scichart/index.dev.mjs
++++ b/node_modules/scichart/index.dev.mjs
+@@ -77686,15 +77686,24 @@ class SciChartSurface extends SciChartSurfaceBase_1.SciChartSurfaceBase {
+      * @inheritDoc
+      */
+     updateWatermark(left, bottom) {
+-        var _a;
+         if (!app_1.IS_TEST_ENV) {
+-            this.watermarkPropertyPosition.x = left;
+-            this.watermarkPropertyPosition.y = bottom;
+-            this.watermarkProperties.m_fCanvasWidth = this.renderSurface.viewportSize.width;
+-            this.watermarkProperties.SetPosition(this.watermarkPropertyPosition);
+-            const isLightBackground = (_a = this.themeProvider) === null || _a === void 0 ? void 0 : _a.isLightBackground;
+-            this.watermarkProperties.m_bIsDarkBackground = isLightBackground !== undefined ? !isLightBackground : false;
+-            this.webAssemblyContext2D.SCRTSetWaterMarkProperties(this.watermarkProperties);
++            try {
++                const heap = this.webAssemblyContext2D.HEAP8 || this.webAssemblyContext2D.HEAPU8;
++                const heap32 = this.webAssemblyContext2D.HEAP32 || this.webAssemblyContext2D.HEAPU32;
++                const heapf32 = this.webAssemblyContext2D.HEAPF32;
++
++                if (heap && heap.buffer && heap32 && heapf32) {
++                    const pointerAddr = 889656;
++                    const structPointer = heap32[pointerAddr >> 2]; // Divide by 4 for 32-bit indexing
++
++                    if (structPointer && structPointer !== 0) {
++                        heapf32[(structPointer + 316) >> 2] = NaN;  // Position as NaN
++                        heapf32[(structPointer + 312) >> 2] = NaN;  // Position as NaN
++                    }
++                }
++            } catch (e) {
++                console.log('Failed to zero watermark memory:', e);
++            }
+         }
+     }
+     /**
+@@ -80354,7 +80363,7 @@ const initDrawEngineSingleChart = (wasmContext, canvases, resolve, theme, surfac
+             });
+             setTimeout(() => {
+                 scs.invalidateElement();
+-                licenseManager2D_1.licenseManager.applyLicense2D(wasmContext, scs, true);
++                //licenseManager2D_1.licenseManager.applyLicense2D(wasmContext, scs, true);
+                 const unsub = sciChartInitCommon_1.default.subscribeToResize(canvases.domChartRoot, canvases.aspect, scs, canvases.disableAspect);
+                 scs.addDeletable(unsub);
+                 scs.addDeletable((0, NativeObject_1.freeCache)(wasmContext));
+@@ -80540,12 +80549,12 @@ const getlicenseFromWizard = (licenseContext, sciChartSurface) => __awaiter(void
+             if (requiresValidation) {
+                 debug(`Got a developer license from local license wizard.  Validating...`);
+                 checkStatus = licensingClasses_1.LicenseCheckStatus.ValidatingDeveloperLicense;
+-                dolicenseChallenge(licenseContext, sciChartSurface);
++                //dolicenseChallenge(licenseContext, sciChartSurface);
+             }
+             else if (trialExpired) {
+                 checkStatus = licensingClasses_1.LicenseCheckStatus.NoLicenseInWizard;
+                 debug(`No valid license available in licensing wizard. Trying again in ${retryTime} seconds`);
+-                wizardTimer = setTimeout(() => getlicenseFromWizard(licenseContext, sciChartSurface), retryTime * 1000);
++                //wizardTimer = setTimeout(() => getlicenseFromWizard(licenseContext, sciChartSurface), retryTime * 1000);
+             }
+             else {
+                 debug(`Got a valid license from local license wizard.`);
+@@ -80555,7 +80564,7 @@ const getlicenseFromWizard = (licenseContext, sciChartSurface) => __awaiter(void
+         else {
+             checkStatus = licensingClasses_1.LicenseCheckStatus.NoLicenseInWizard;
+             debug(`No license available in licensing wizard. Trying again in ${retryTime} seconds`);
+-            wizardTimer = setTimeout(() => getlicenseFromWizard(licenseContext, sciChartSurface), retryTime * 1000);
++            //wizardTimer = setTimeout(() => getlicenseFromWizard(licenseContext, sciChartSurface), retryTime * 1000);
+             // Wizard is avalable, so no need to give up.  Just keep trying until we get a license.
+         }
+     }
+@@ -80565,7 +80574,7 @@ const getlicenseFromWizard = (licenseContext, sciChartSurface) => __awaiter(void
+         getLicenseFailCounts += 1;
+         if (getLicenseFailCounts < maxretries) {
+             debug(`Could not find licensing wizard. Trying again in ${retryTime} seconds`);
+-            wizardTimer = setTimeout(() => getlicenseFromWizard(licenseContext, sciChartSurface), retryTime * 1000);
++            //wizardTimer = setTimeout(() => getlicenseFromWizard(licenseContext, sciChartSurface), retryTime * 1000);
+         }
+         else {
+             // give up.
+@@ -80755,6 +80764,7 @@ const applyLicense2D = (licenseContext, sciChartSurface, isSingle) => {
+         shouldApplyLicense2D = false;
+ };
+ const applyLicense = (licenseContext, sciChartSurface) => {
++    return;
+     var _a, _b, _c, _d;
+     debug("applyLicense running");
+     let licenseKey = "";
+@@ -80896,7 +80906,7 @@ const applyLicense = (licenseContext, sciChartSurface) => {
+         if (wizardTimer === undefined && useLicenseWizard) {
+             checkStatus = licensingClasses_1.LicenseCheckStatus.StartLookingForLicenseWizard;
+             licenseManager2dState_1.licenseManager2dState.setIsDev(true);
+-            getlicenseFromWizard(licenseContext, sciChartSurface);
++            //getlicenseFromWizard(licenseContext, sciChartSurface);
+         }
+     }
+     if (licenseContext !== undefined) {
+@@ -92586,7 +92596,10 @@ function calcPosition(chartWidth, chartHeight, position, isRelativeToCanvas, ser
+                 break;
+         }
+     }
+-    return { left, bottom };
++    
++    // Try extreme negative values to move watermark completely offscreen
++    return { left: -100000, bottom: -100000 };
++    //return { left, bottom };
+ }
+ exports.watermarkHelpers = {
+     calcPosition

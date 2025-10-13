@@ -9,18 +9,21 @@
     "build:dashboard": "vite build --config vite.config.dashboard.ts",
     "build:calibration": "vite build --config vite.config.calibration.ts",
     "copy": "cp dist/*.html ../",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "postinstall": "patch-package"
   },
   "devDependencies": {
     "@types/leaflet": "^1.9.21",
     "@types/three": "^0.169.0",
+    "patch-package": "^8.0.1",
+    "postinstall-postinstall": "^2.1.0",
     "typescript": "^5.6.3",
     "vite": "^5.4.11",
     "vite-plugin-singlefile": "^2.0.2"
   },
   "dependencies": {
     "leaflet": "^1.9.4",
-    "scichart": "^4.0.890",
+    "scichart": "4.0.890",
     "simplify-js": "^1.2.4",
     "three": "^0.169.0"
   },
