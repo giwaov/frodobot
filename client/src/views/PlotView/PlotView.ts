@@ -13,7 +13,7 @@ import {
   LegendModifier,
   ELegendOrientation,
   ELegendPlacement,
-} from 'scichart';
+} from 'scichart/index.dev.mjs';
 import { View } from '../View';
 import { SensorData } from '../../types';
 
