@@ -1,5 +1,5 @@
 import { View } from '../View';
-import { SensorData, NetworkInterfaceStats, APConfig, WiFiStatus, WiFiNetwork } from '../../types';
+import { SensorData, NetworkInterfaceStats, APConfig, WiFiStatus, WiFiNetwork, LTEStatus, LTEConfig } from '../../types';
 
 /**
  * CommsView - Network interface status display
@@ -12,6 +12,8 @@ export class CommsView implements View {
   private apConfig: APConfig | null = null;
   private wifiStatus: WiFiStatus | null = null;
   private wifiScanInProgress = false;
+  private lteStatus: LTEStatus | null = null;
+  private lteConfig: LTEConfig | null = null;
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -20,11 +22,15 @@ export class CommsView implements View {
 
   private setupContainer(): void {
     this.container.innerHTML = `
-      <div style="padding: 20px; background: #0a0e27; height: 100%; overflow-y: auto;">
-        <h2 style="color: #667eea; margin-bottom: 20px; font-size: 24px;">Network Interfaces</h2>
+      <div style="display: flex; flex-direction: column; height: 100%; background: #0a0e27;">
+        <div style="padding: 20px 20px 0 20px;">
+          <h2 style="color: #667eea; margin: 0 0 20px 0; font-size: 24px;">Network Interfaces</h2>
+        </div>
 
-        <div id="networkInterfaces" style="display: flex; flex-direction: column; gap: 20px;">
-          <!-- Network interface cards will be inserted here -->
+        <div style="flex: 1; overflow-y: auto; padding: 0 20px 20px 20px;">
+          <div id="networkInterfaces" style="display: flex; flex-direction: column; gap: 20px;">
+            <!-- Network interface cards will be inserted here -->
+          </div>
         </div>
       </div>
     `;
@@ -115,6 +121,7 @@ export class CommsView implements View {
 
         ${name === 'p2p0' ? this.createAPConfigSection() : ''}
         ${name === 'wlan0' ? this.createWiFiStatusSection() : ''}
+        ${name === 'wwan0' ? this.createLTEStatusSection() : ''}
 
         <!-- Statistics Grid -->
         <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 15px;">
@@ -289,6 +296,134 @@ export class CommsView implements View {
     `;
   }
 
+  private createLTEStatusSection(): string {
+    if (!this.lteStatus) {
+      return `
+        <div style="background: #0a0e27; border-radius: 6px; padding: 12px; margin-bottom: 15px;">
+          <div style="color: #667eea; font-size: 11px; font-weight: bold; margin-bottom: 8px; text-transform: uppercase;">LTE Modem Status</div>
+          <div style="color: #a0a0a0; font-size: 12px;">Loading...</div>
+        </div>
+      `;
+    }
+
+    const signalBars = this.getSignalBars(this.lteStatus.signal_quality);
+    const signalColor = this.getSignalColor(this.lteStatus.signal_quality);
+    const networkTypeColor = this.lteStatus.network_type === '4G' ? '#4ade80' : this.lteStatus.network_type === '3G' ? '#60a5fa' : '#fbbf24';
+
+    return `
+      <div style="background: #0a0e27; border-radius: 6px; padding: 12px; margin-bottom: 15px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+          <div style="color: #667eea; font-size: 11px; font-weight: bold; text-transform: uppercase;">LTE Modem Status</div>
+          <button id="lteConfigBtn" style="padding: 4px 12px; background: #667eea; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold;">
+            Configure
+          </button>
+        </div>
+
+        ${this.lteStatus.connected ? `
+          <div style="display: flex; flex-direction: column; gap: 8px;">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <div>
+                <span style="color: #a0a0a0; font-size: 11px;">Connected:</span>
+                <span style="color: #4ade80; font-size: 13px; font-family: monospace; margin-left: 8px; font-weight: bold;">
+                  ${this.lteStatus.operator}
+                </span>
+                ${this.lteStatus.network_type ? `
+                  <span style="display: inline-block; padding: 2px 6px; background: ${networkTypeColor}20; border: 1px solid ${networkTypeColor}; border-radius: 3px; margin-left: 8px;">
+                    <span style="color: ${networkTypeColor}; font-size: 10px; font-weight: bold;">${this.lteStatus.network_type}</span>
+                  </span>
+                ` : ''}
+              </div>
+              <div style="display: flex; align-items: center; gap: 4px;">
+                <span style="color: ${signalColor}; font-size: 16px;">${signalBars}</span>
+                <span style="color: ${signalColor}; font-size: 11px; font-weight: bold;">${this.lteStatus.signal_quality}%</span>
+              </div>
+            </div>
+            <div>
+              <span style="color: #a0a0a0; font-size: 11px;">Signal:</span>
+              <span style="color: #e0e0e0; font-size: 13px; font-family: monospace; margin-left: 8px;">
+                ${this.lteStatus.signal_strength} dBm
+              </span>
+            </div>
+            ${this.lteStatus.apn ? `
+              <div>
+                <span style="color: #a0a0a0; font-size: 11px;">APN:</span>
+                <span style="color: #e0e0e0; font-size: 13px; font-family: monospace; margin-left: 8px;">
+                  ${this.lteStatus.apn}
+                </span>
+              </div>
+            ` : ''}
+            ${this.lteStatus.imei ? `
+              <div>
+                <span style="color: #a0a0a0; font-size: 11px;">IMEI:</span>
+                <span style="color: #e0e0e0; font-size: 13px; font-family: monospace; margin-left: 8px;">
+                  ${this.lteStatus.imei}
+                </span>
+              </div>
+            ` : ''}
+            ${this.lteStatus.iccid ? `
+              <div>
+                <span style="color: #a0a0a0; font-size: 11px;">ICCID:</span>
+                <span style="color: #e0e0e0; font-size: 13px; font-family: monospace; margin-left: 8px;">
+                  ${this.lteStatus.iccid}
+                </span>
+              </div>
+            ` : ''}
+            <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 4px;">
+              <div>
+                <span style="color: #a0a0a0; font-size: 11px;">TX:</span>
+                <span style="color: #e0e0e0; font-size: 13px; font-family: monospace; margin-left: 8px;">
+                  ${this.formatBytes(this.lteStatus.data_usage_tx)}
+                </span>
+              </div>
+              <div>
+                <span style="color: #a0a0a0; font-size: 11px;">RX:</span>
+                <span style="color: #e0e0e0; font-size: 13px; font-family: monospace; margin-left: 8px;">
+                  ${this.formatBytes(this.lteStatus.data_usage_rx)}
+                </span>
+              </div>
+            </div>
+          </div>
+        ` : `
+          ${!this.lteStatus.sim_present ? `
+            <div style="background: #ef444420; border: 1px solid #ef4444; border-radius: 6px; padding: 12px; margin-bottom: 12px;">
+              <div style="color: #ef4444; font-size: 12px; font-weight: bold; margin-bottom: 4px;">⚠️ No SIM Card Detected</div>
+              <div style="color: #a0a0a0; font-size: 11px;">
+                Please insert a SIM card to use cellular data. The modem is functional but cannot connect without a SIM.
+              </div>
+            </div>
+          ` : `
+            <div style="color: #fbbf24; font-size: 12px; margin-bottom: 12px;">
+              ${this.lteStatus.registered ? 'Registered but not connected' : 'Not registered on cellular network'}
+            </div>
+            <div style="color: #a0a0a0; font-size: 11px; margin-bottom: 12px;">
+              ${this.lteStatus.registered ? 'Click "Configure" to set APN and connect.' : 'Searching for network...'}
+            </div>
+          `}
+          ${this.lteStatus.signal_strength !== 0 ? `
+            <div style="margin-bottom: 8px;">
+              <span style="color: #a0a0a0; font-size: 11px;">Signal:</span>
+              <span style="color: #e0e0e0; font-size: 13px; font-family: monospace; margin-left: 8px;">
+                ${this.lteStatus.signal_strength} dBm
+              </span>
+              <div style="display: flex; align-items: center; gap: 4px; margin-top: 4px;">
+                <span style="color: ${signalColor}; font-size: 16px;">${signalBars}</span>
+                <span style="color: ${signalColor}; font-size: 11px; font-weight: bold;">${this.lteStatus.signal_quality}%</span>
+              </div>
+            </div>
+          ` : ''}
+          ${this.lteStatus.imei ? `
+            <div>
+              <span style="color: #a0a0a0; font-size: 11px;">IMEI:</span>
+              <span style="color: #e0e0e0; font-size: 13px; font-family: monospace; margin-left: 8px;">
+                ${this.lteStatus.imei}
+              </span>
+            </div>
+          ` : ''}
+        `}
+      </div>
+    `;
+  }
+
   private getSignalBars(quality: number): string {
     if (quality >= 75) return '▂▄▆█';
     if (quality >= 50) return '▂▄▆';
@@ -364,6 +499,19 @@ export class CommsView implements View {
     }
   }
 
+  private async loadLTEConfig(): Promise<void> {
+    try {
+      const response = await fetch('/api/lte/config');
+      if (!response.ok) throw new Error('Failed to load LTE config');
+      const result = await response.json();
+      if (result.success && result.config) {
+        this.lteConfig = result.config;
+      }
+    } catch (error) {
+      console.error('Failed to load LTE config:', error);
+    }
+  }
+
   private async updateAPConfig(ssid: string, password: string): Promise<void> {
     try {
       const response = await fetch('/api/ap-config', {
@@ -388,6 +536,30 @@ export class CommsView implements View {
     } catch (error) {
       console.error('Failed to update AP config:', error);
       alert('Failed to update AP config. See console for details.');
+    }
+  }
+
+  private async updateLTEConfig(apn: string, username: string, password: string, autoConnect: boolean): Promise<void> {
+    try {
+      const response = await fetch('/api/lte/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ apn, username, password, auto_connect: autoConnect }),
+      });
+
+      const result = await response.json();
+      if (!result.success) {
+        alert(`Failed to update LTE config: ${result.error || result.message || 'Unknown error'}`);
+        return;
+      }
+
+      this.lteConfig = result.config;
+      alert('LTE configuration updated successfully! The modem is connecting...');
+
+      // LTE status will be updated automatically from telemetry
+    } catch (error) {
+      console.error('Failed to update LTE config:', error);
+      alert('Failed to update LTE config. See console for details.');
     }
   }
 
@@ -493,6 +665,132 @@ export class CommsView implements View {
       setTimeout(() => {
         ssidInput.focus();
         ssidInput.select();
+      }, 100);
+    }
+  }
+
+  private showLTEConfigDialog(): void {
+    // Load LTE config if not already loaded
+    if (!this.lteConfig) {
+      this.loadLTEConfig().then(() => {
+        this.showLTEConfigDialog();
+      });
+      return;
+    }
+
+    const dialog = document.createElement('div');
+    dialog.id = 'lteConfigDialog';
+    dialog.style.cssText = 'position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.8); display: flex; align-items: center; justify-content: center; z-index: 10000;';
+
+    dialog.innerHTML = `
+      <div style="background: #0a0e27; border: 2px solid #667eea; border-radius: 12px; padding: 24px; max-width: 500px; width: 90%;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
+          <h3 style="color: #667eea; margin: 0; font-size: 20px;">Configure LTE Modem</h3>
+          <button id="closeLTEConfigDialog" style="background: transparent; border: none; color: #ef4444; font-size: 24px; cursor: pointer; padding: 0; width: 32px; height: 32px;">×</button>
+        </div>
+
+        <div style="background: #151b35; padding: 16px; border-radius: 8px; margin-bottom: 20px;">
+          <div style="color: #a0a0a0; font-size: 12px; margin-bottom: 8px;">Current Configuration</div>
+          <div style="display: flex; flex-direction: column; gap: 6px;">
+            <div>
+              <span style="color: #667eea; font-size: 11px; font-weight: bold;">APN:</span>
+              <span style="color: #e0e0e0; font-size: 13px; font-family: monospace; margin-left: 8px;">${this.lteConfig.apn || 'Not set'}</span>
+            </div>
+            ${this.lteConfig.username ? `
+              <div>
+                <span style="color: #667eea; font-size: 11px; font-weight: bold;">Username:</span>
+                <span style="color: #e0e0e0; font-size: 13px; font-family: monospace; margin-left: 8px;">${this.lteConfig.username}</span>
+              </div>
+            ` : ''}
+            <div>
+              <span style="color: #667eea; font-size: 11px; font-weight: bold;">Auto-connect:</span>
+              <span style="color: #e0e0e0; font-size: 13px; margin-left: 8px;">${this.lteConfig.auto_connect ? 'Enabled' : 'Disabled'}</span>
+            </div>
+          </div>
+        </div>
+
+        <div style="margin-bottom: 16px;">
+          <label style="color: #a0a0a0; font-size: 12px; display: block; margin-bottom: 8px;">Access Point Name (APN) *</label>
+          <input type="text" id="lteAPN" value="${this.lteConfig.apn || ''}" style="width: 100%; padding: 10px; background: #151b35; border: 2px solid #667eea; border-radius: 6px; color: #e0e0e0; font-size: 14px; box-sizing: border-box; font-family: monospace;" placeholder="e.g., broadband, internet, etc." />
+          <div style="color: #a0a0a0; font-size: 10px; margin-top: 4px;">Contact your carrier for the correct APN</div>
+        </div>
+
+        <div style="margin-bottom: 16px;">
+          <label style="color: #a0a0a0; font-size: 12px; display: block; margin-bottom: 8px;">Username (optional)</label>
+          <input type="text" id="lteUsername" value="${this.lteConfig.username || ''}" style="width: 100%; padding: 10px; background: #151b35; border: 2px solid #667eea; border-radius: 6px; color: #e0e0e0; font-size: 14px; box-sizing: border-box; font-family: monospace;" placeholder="Leave blank if not required" />
+        </div>
+
+        <div style="margin-bottom: 20px;">
+          <label style="color: #a0a0a0; font-size: 12px; display: block; margin-bottom: 8px;">Password (optional)</label>
+          <input type="password" id="ltePassword" value="${this.lteConfig.password || ''}" style="width: 100%; padding: 10px; background: #151b35; border: 2px solid #667eea; border-radius: 6px; color: #e0e0e0; font-size: 14px; box-sizing: border-box; font-family: monospace;" placeholder="Leave blank if not required" />
+        </div>
+
+        <div style="margin-bottom: 20px;">
+          <label style="display: flex; align-items: center; cursor: pointer;">
+            <input type="checkbox" id="lteAutoConnect" ${this.lteConfig.auto_connect ? 'checked' : ''} style="margin-right: 8px; width: 18px; height: 18px; cursor: pointer;" />
+            <span style="color: #e0e0e0; font-size: 13px;">Auto-connect on startup</span>
+          </label>
+        </div>
+
+        <div style="background: #60a5fa20; border: 1px solid #60a5fa; border-radius: 6px; padding: 12px; margin-bottom: 20px;">
+          <div style="color: #60a5fa; font-size: 12px; font-weight: bold; margin-bottom: 4px;">ℹ️ Information</div>
+          <div style="color: #a0a0a0; font-size: 11px;">
+            Saving will restart the LTE connection. The connection may take 10-30 seconds to establish.
+          </div>
+        </div>
+
+        <div style="display: flex; gap: 12px; justify-content: flex-end;">
+          <button id="cancelLTEConfig" style="padding: 10px 20px; background: #ef4444; color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 14px; font-weight: bold;">
+            Cancel
+          </button>
+          <button id="saveLTEConfig" style="padding: 10px 20px; background: #667eea; color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 14px; font-weight: bold;">
+            Save & Connect
+          </button>
+        </div>
+      </div>
+    `;
+
+    document.body.appendChild(dialog);
+
+    const closeBtn = document.getElementById('closeLTEConfigDialog');
+    const cancelBtn = document.getElementById('cancelLTEConfig');
+    const saveBtn = document.getElementById('saveLTEConfig');
+    const apnInput = document.getElementById('lteAPN') as HTMLInputElement;
+    const usernameInput = document.getElementById('lteUsername') as HTMLInputElement;
+    const passwordInput = document.getElementById('ltePassword') as HTMLInputElement;
+    const autoConnectInput = document.getElementById('lteAutoConnect') as HTMLInputElement;
+
+    const closeDialog = () => {
+      document.body.removeChild(dialog);
+    };
+
+    if (closeBtn) closeBtn.addEventListener('click', closeDialog);
+    if (cancelBtn) cancelBtn.addEventListener('click', closeDialog);
+
+    if (saveBtn) {
+      saveBtn.addEventListener('click', () => {
+        const newAPN = apnInput.value.trim();
+        const newUsername = usernameInput.value.trim();
+        const newPassword = passwordInput.value;
+        const autoConnect = autoConnectInput.checked;
+
+        // Validate APN (required)
+        if (newAPN.length === 0) {
+          alert('APN is required');
+          apnInput.focus();
+          return;
+        }
+
+        closeDialog();
+        this.updateLTEConfig(newAPN, newUsername, newPassword, autoConnect);
+      });
+    }
+
+    // Focus APN input and select all
+    if (apnInput) {
+      setTimeout(() => {
+        apnInput.focus();
+        apnInput.select();
       }, 100);
     }
   }
@@ -740,8 +1038,9 @@ export class CommsView implements View {
     this.container.style.display = 'block';
     console.log('CommsView activated');
 
-    // Load AP config when view is activated (WiFi status comes from telemetry)
+    // Load AP config and LTE config when view is activated (WiFi and LTE status come from telemetry)
     this.loadAPConfig();
+    this.loadLTEConfig();
   }
 
   public onDeactivate(): void {
@@ -762,18 +1061,26 @@ export class CommsView implements View {
                         this.wifiStatus.quality !== data.wifi.quality;
     this.wifiStatus = data.wifi;
 
+    // Update LTE status from telemetry
+    const lteChanged = !this.lteStatus ||
+                       this.lteStatus.connected !== data.lte.connected ||
+                       this.lteStatus.registered !== data.lte.registered ||
+                       this.lteStatus.signal_quality !== data.lte.signal_quality;
+    this.lteStatus = data.lte;
+
     const container = document.getElementById('networkInterfaces');
     if (!container) return;
 
     // Define the order of interfaces
     const interfaceOrder = ['wlan0', 'p2p0', 'wwan0'];
 
-    // Check if we need to recreate the interface cards (first render or structure changed or WiFi changed)
+    // Check if we need to recreate the interface cards (first render or structure changed or WiFi/LTE changed)
     const existingInterfaces = Object.keys(this.previousStats);
     const currentInterfaces = Object.keys(networkData);
     const needsRecreate = existingInterfaces.length === 0 ||
                           !interfaceOrder.every(name => currentInterfaces.includes(name)) ||
-                          wifiChanged;
+                          wifiChanged ||
+                          lteChanged;
 
     if (needsRecreate) {
       // Recreate all interface cards in the specified order
@@ -793,6 +1100,11 @@ export class CommsView implements View {
       const wifiScanBtn = document.getElementById('wifiScanBtn');
       if (wifiScanBtn) {
         wifiScanBtn.addEventListener('click', () => this.showWiFiScanDialog());
+      }
+
+      const lteConfigBtn = document.getElementById('lteConfigBtn');
+      if (lteConfigBtn) {
+        lteConfigBtn.addEventListener('click', () => this.showLTEConfigDialog());
       }
     } else {
       // Update existing cards

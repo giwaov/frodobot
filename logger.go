@@ -91,6 +91,8 @@ func generateKeyMap() []string {
 		"network",
 		// WiFi client status
 		"wifi",
+		// LTE modem status
+		"lte",
 	}
 }
 
@@ -146,6 +148,7 @@ func sensorDataToArray(data *SensorData, keyMap []string) []interface{} {
 	arr[44] = data.EstInitialized
 	arr[45] = data.Network
 	arr[46] = data.WiFi
+	arr[47] = data.LTE
 
 	return arr
 }

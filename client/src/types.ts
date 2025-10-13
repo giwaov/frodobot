@@ -67,6 +67,7 @@ export interface SensorData {
   est_initialized: boolean;
   network: Record<string, NetworkInterfaceStats>;
   wifi: WiFiStatus;
+  lte: LTEStatus;
 }
 
 export interface RTKStatus {
@@ -142,6 +143,36 @@ export interface WiFiScanResponse {
 
 export interface WiFiConnectResponse {
   success: boolean;
+  message?: string;
+  error?: string;
+}
+
+export interface LTEStatus {
+  connected: boolean;
+  registered: boolean;
+  sim_present: boolean;     // Whether SIM card is present
+  ip_address: string;
+  signal_strength: number;  // Signal strength in dBm
+  signal_quality: number;   // Signal quality 0-100%
+  network_type: string;     // 2G, 3G, 4G
+  operator: string;         // Network operator name
+  imei: string;             // Modem IMEI
+  iccid: string;            // SIM card ICCID
+  apn: string;              // Current APN
+  data_usage_tx: number;    // Transmitted bytes
+  data_usage_rx: number;    // Received bytes
+}
+
+export interface LTEConfig {
+  apn: string;
+  username: string;
+  password: string;
+  auto_connect: boolean;
+}
+
+export interface LTEConfigResponse {
+  success: boolean;
+  config?: LTEConfig;
   message?: string;
   error?: string;
 }

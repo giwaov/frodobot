@@ -76,6 +76,8 @@ type SensorData struct {
 	Network map[string]NetworkInterfaceStats `json:"network"` // Network interface statistics
 	// WiFi client status
 	WiFi WiFiStatus `json:"wifi"` // WiFi client connection status
+	// LTE modem status
+	LTE LTEStatus `json:"lte"` // LTE modem connection status
 }
 
 // Stats tracking
@@ -199,6 +201,13 @@ func main() {
 	// Start WiFi status monitoring
 	go UpdateWiFiStatus()
 	log.Println("WiFi status monitoring started")
+
+	// Initialize LTE modem (auto-connect if configured)
+	InitLTE()
+
+	// Start LTE status monitoring
+	go UpdateLTEStatus()
+	log.Println("LTE status monitoring started")
 
 	startHardwareReader()
 	time.Sleep(time.Second * 2) // Wait for initial data
@@ -695,6 +704,132 @@ func main() {
 		}
 
 		json.NewEncoder(w).Encode(config)
+	})
+
+	// LTE status endpoint - get current LTE modem status
+	http.HandleFunc("/api/lte/status", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		if r.Method != "GET" {
+			http.Error(w, `{"error":"Method not allowed"}`, http.StatusMethodNotAllowed)
+			return
+		}
+
+		status := GetCurrentLTEStatus()
+		json.NewEncoder(w).Encode(status)
+	})
+
+	// LTE config endpoint - GET to retrieve, POST to update
+	http.HandleFunc("/api/lte/config", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		switch r.Method {
+		case "GET":
+			// Return current LTE configuration
+			config, err := LoadLTEConfig()
+			if err != nil {
+				json.NewEncoder(w).Encode(map[string]interface{}{
+					"success": false,
+					"error":   fmt.Sprintf("Failed to load LTE config: %v", err),
+				})
+				return
+			}
+
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"success": true,
+				"config":  config,
+			})
+
+		case "POST":
+			// Update LTE configuration and reconnect
+			var newConfig LTEConfig
+			if err := json.NewDecoder(r.Body).Decode(&newConfig); err != nil {
+				http.Error(w, fmt.Sprintf(`{"error":"Invalid request: %v"}`, err), http.StatusBadRequest)
+				return
+			}
+
+			// Save and apply configuration
+			if err := ConnectLTE(&newConfig); err != nil {
+				http.Error(w, fmt.Sprintf(`{"error":"Failed to configure LTE: %v"}`, err), http.StatusInternalServerError)
+				return
+			}
+
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"success": true,
+				"config":  newConfig,
+				"message": "LTE configuration updated and connection initiated.",
+			})
+
+		default:
+			http.Error(w, `{"error":"Method not allowed"}`, http.StatusMethodNotAllowed)
+		}
+	})
+
+	// LTE connect endpoint - connect/reconnect LTE modem
+	http.HandleFunc("/api/lte/connect", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		if r.Method != "POST" {
+			http.Error(w, `{"error":"Method not allowed"}`, http.StatusMethodNotAllowed)
+			return
+		}
+
+		// Load current config and connect
+		config, err := LoadLTEConfig()
+		if err != nil {
+			http.Error(w, fmt.Sprintf(`{"error":"Failed to load LTE config: %v"}`, err), http.StatusInternalServerError)
+			return
+		}
+
+		if err := ConnectLTE(config); err != nil {
+			http.Error(w, fmt.Sprintf(`{"error":"Failed to connect LTE: %v"}`, err), http.StatusInternalServerError)
+			return
+		}
+
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"success": true,
+			"message": "LTE connection initiated.",
+		})
+	})
+
+	// LTE disconnect endpoint
+	http.HandleFunc("/api/lte/disconnect", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		if r.Method != "POST" {
+			http.Error(w, `{"error":"Method not allowed"}`, http.StatusMethodNotAllowed)
+			return
+		}
+
+		if err := DisconnectLTE(); err != nil {
+			http.Error(w, fmt.Sprintf(`{"error":"Failed to disconnect LTE: %v"}`, err), http.StatusInternalServerError)
+			return
+		}
+
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"success": true,
+			"message": "LTE disconnected.",
+		})
+	})
+
+	// LTE restart endpoint
+	http.HandleFunc("/api/lte/restart", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		if r.Method != "POST" {
+			http.Error(w, `{"error":"Method not allowed"}`, http.StatusMethodNotAllowed)
+			return
+		}
+
+		if err := RestartLTE(); err != nil {
+			http.Error(w, fmt.Sprintf(`{"error":"Failed to restart LTE: %v"}`, err), http.StatusInternalServerError)
+			return
+		}
+
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"success": true,
+			"message": "LTE modem restarted.",
+		})
 	})
 
 	// Static file serving for audio recordings

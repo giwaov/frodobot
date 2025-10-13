@@ -138,6 +138,9 @@ func getSensorData() (*SensorData, error) {
 	// Add WiFi client status
 	data.WiFi = GetCurrentWiFiStatus()
 
+	// Add LTE modem status
+	data.LTE = GetCurrentLTEStatus()
+
 	return data, nil
 }
 

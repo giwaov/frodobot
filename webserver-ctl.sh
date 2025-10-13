@@ -47,6 +47,14 @@ start_webserver() {
     killall frodobot.sh 2>/dev/null || true
     sleep 1
 
+    # Disable network manager to keep all interfaces up when LTE connects
+    # The system net_manager.sh automatically disables wlan0 when LTE gets an IP,
+    # which breaks remote access. We want all interfaces to stay up.
+    if [ -f "/etc/init.d/S96NetManeger" ]; then
+        /etc/init.d/S96NetManeger stop 2>/dev/null || true
+        killall net_manager.sh 2>/dev/null || true
+    fi
+
     # Check log file size and rotate if > 10MB
     if [ -f "$LOG_FILE" ]; then
         LOG_SIZE=$(wc -c < "$LOG_FILE" 2>/dev/null || echo 0)

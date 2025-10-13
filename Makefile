@@ -32,7 +32,7 @@ build-client:
 build:
 	@echo "Building for ARM v7..."
 	@echo "Version: $(VERSION) | Build: $(BUILD_TIME) | Git: $(GIT_HASH)"
-	GOOS=linux GOARCH=arm GOARM=7 go build -ldflags "$(LDFLAGS)" -o $(ARM_BINARY) webserver.go hardware.go calibration.go ahrs.go gps.go logger.go websocket.go network.go apconfig.go wifimanager.go ucp.go ntrip.go rtk_config.go config.go
+	GOOS=linux GOARCH=arm GOARM=7 go build -ldflags "$(LDFLAGS)" -o $(ARM_BINARY) webserver.go hardware.go calibration.go ahrs.go gps.go logger.go websocket.go network.go apconfig.go wifimanager.go ltemodem.go ucp.go ntrip.go rtk_config.go config.go
 	@echo "✓ Build complete: $(ARM_BINARY)"
 	@echo "Building msgpack2json tool..."
 	GOOS=linux GOARCH=arm GOARM=7 go build -o msgpack2json-arm msgpack2json.go
