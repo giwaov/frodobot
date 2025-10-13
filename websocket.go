@@ -77,6 +77,9 @@ func getSensorData() (*SensorData, error) {
 
 	data := &SensorData{
 		Battery:     telem.GetBatteryPercent(),
+		Voltage:     telem.GetVoltage(),
+		Current:     telem.GetCurrent(),
+		Power:       telem.GetPower(),
 		SignalLevel: gps.Satellites / 10,
 		Orientation: int(heading), // Legacy field - use AHRS heading
 		Roll:        roll,

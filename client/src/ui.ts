@@ -4,13 +4,13 @@ import { FixQualityNames, FixQualityColors } from './types';
 export class DashboardUI {
   public updateSensorData(data: SensorData): void {
     // Battery
-    this.updateBattery(data.battery);
+    this.updateBattery(data.battery, data.voltage, data.current, data.power);
 
     // GPS Signal
     this.updateGPSSignal(data.gps_signal);
 
     // GPS Coordinates
-    this.updateGPSCoords(data.latitude, data.longitude);
+    this.updateGPSCoords(data.latitude, data.longitude, data.altitude);
 
     // Satellites
     this.updateElement('satellites', data.satellites.toString());
@@ -64,7 +64,7 @@ export class DashboardUI {
     }
   }
 
-  private updateBattery(battery: number): void {
+  private updateBattery(battery: number, voltage: number, current: number, power: number): void {
     this.updateElement('battery', `${battery}<span class="stat-unit">%</span>`);
     const batteryBar = document.getElementById('batteryBar');
     if (batteryBar) {
@@ -73,6 +73,11 @@ export class DashboardUI {
       if (battery < 20) batteryBar.classList.add('danger');
       else if (battery < 40) batteryBar.classList.add('warning');
     }
+
+    // Update voltage, current, power
+    this.updateElement('voltage', voltage ? voltage.toFixed(2) : '--');
+    this.updateElement('current', current ? current.toFixed(2) : '--');
+    this.updateElement('power', power ? power.toFixed(2) : '--');
   }
 
   private updateGPSSignal(gpsSignal: number): void {
@@ -87,10 +92,11 @@ export class DashboardUI {
     }
   }
 
-  private updateGPSCoords(lat: number, lon: number): void {
+  private updateGPSCoords(lat: number, lon: number, alt: number): void {
     const latStr = lat ? lat.toFixed(6) : '--';
     const lonStr = lon ? lon.toFixed(6) : '--';
-    this.updateElement('gpsCoords', `Lat: ${latStr}<br>Lon: ${lonStr}`);
+    const altStr = alt ? alt.toFixed(1) : '--';
+    this.updateElement('gpsCoords', `Lat: ${latStr}<br>Lon: ${lonStr}<br>Alt: ${altStr}`);
   }
 
   private updateFixType(fixQuality: number): void {
@@ -237,6 +243,62 @@ export class DashboardUI {
     } else {
       // Hide RTK card if disabled
       rtkCard.style.display = 'none';
+    }
+  }
+
+  public updateLoggingStatus(status: {
+    active: boolean;
+    paused: boolean;
+    record_count: number;
+    current_file?: string;
+    duration_seconds?: number;
+  }): void {
+    const loggingDot = document.getElementById('loggingDot');
+    const loggingStatus = document.getElementById('loggingStatus');
+    const loggingInfo = document.getElementById('loggingInfo');
+    const recordCount = document.getElementById('recordCount');
+
+    const startBtn = document.getElementById('logStart') as HTMLButtonElement;
+    const pauseBtn = document.getElementById('logPause') as HTMLButtonElement;
+    const stopBtn = document.getElementById('logStop') as HTMLButtonElement;
+
+    if (loggingDot && loggingStatus) {
+      if (status.active && !status.paused) {
+        // Recording
+        loggingDot.className = 'logging-dot recording';
+        loggingStatus.textContent = 'Recording';
+        if (startBtn) startBtn.disabled = true;
+        if (pauseBtn) pauseBtn.disabled = false;
+        if (stopBtn) stopBtn.disabled = false;
+      } else if (status.active && status.paused) {
+        // Paused
+        loggingDot.className = 'logging-dot paused';
+        loggingStatus.textContent = 'Paused';
+        if (startBtn) startBtn.disabled = true;
+        if (pauseBtn) pauseBtn.disabled = false;
+        if (stopBtn) stopBtn.disabled = false;
+      } else {
+        // Not recording
+        loggingDot.className = 'logging-dot';
+        loggingStatus.textContent = 'Not Recording';
+        if (startBtn) startBtn.disabled = false;
+        if (pauseBtn) pauseBtn.disabled = true;
+        if (stopBtn) stopBtn.disabled = true;
+      }
+    }
+
+    if (recordCount) {
+      recordCount.textContent = status.record_count.toLocaleString();
+    }
+
+    // Update info text with duration
+    if (loggingInfo && status.active && status.duration_seconds) {
+      const minutes = Math.floor(status.duration_seconds / 60);
+      const seconds = Math.floor(status.duration_seconds % 60);
+      const durationStr = `${minutes}:${seconds.toString().padStart(2, '0')}`;
+      loggingInfo.innerHTML = `<span id="recordCount">${status.record_count.toLocaleString()}</span> records (${durationStr})`;
+    } else if (loggingInfo && !status.active) {
+      loggingInfo.innerHTML = `<span id="recordCount">0</span> records`;
     }
   }
 

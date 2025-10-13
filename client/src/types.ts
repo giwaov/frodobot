@@ -7,6 +7,9 @@ export interface SatelliteSNR {
 
 export interface SensorData {
   battery: number;
+  voltage: number;
+  current: number;
+  power: number;
   signal_level: number;
   orientation: number;
   roll: number;

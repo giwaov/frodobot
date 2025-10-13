@@ -13,6 +13,22 @@
                 <div class="status-dot" id="statusDot"></div>
                 <span id="statusText">Connecting...</span>
             </div>
+            <div class="logging-controls">
+                <div class="logging-status">
+                    <div class="logging-indicator">
+                        <div class="logging-dot" id="loggingDot"></div>
+                        <span id="loggingStatus">Not Recording</span>
+                    </div>
+                    <div class="logging-info" id="loggingInfo">
+                        <span id="recordCount">0</span> records
+                    </div>
+                </div>
+                <div class="logging-buttons">
+                    <button class="log-btn log-start" id="logStart">Start</button>
+                    <button class="log-btn log-pause" id="logPause" disabled>Pause</button>
+                    <button class="log-btn log-stop" id="logStop" disabled>Stop</button>
+                </div>
+            </div>
         </div>
 
         <div class="left-panel">
@@ -21,6 +37,11 @@
                 <div class="stat-value" id="battery">--<span class="stat-unit">%</span></div>
                 <div class="progress-bar">
                     <div class="progress-fill" id="batteryBar" style="width: 0%"></div>
+                </div>
+                <div style="font-size: 12px; color: #e0e0e0; margin-top: 8px;">
+                    <span style="color: #a0a0a0;">Voltage:</span> <span id="voltage">--</span> V<br>
+                    <span style="color: #a0a0a0;">Current:</span> <span id="current">--</span> A<br>
+                    <span style="color: #a0a0a0;">Power:</span> <span id="power">--</span> W
                 </div>
             </div>
 
@@ -33,39 +54,36 @@
             </div>
 
             <div class="stat-card">
-                <div class="stat-label">Location</div>
+                <div class="stat-label">GPS Location</div>
                 <div class="gps-coords" id="gpsCoords">
                     Lat: --<br>
-                    Lon: --
+                    Lon: --<br>
+                    Alt: --
                 </div>
             </div>
 
             <div class="stat-card">
-                <div class="stat-label">Satellites</div>
-                <div class="stat-value" id="satellites">--</div>
-            </div>
-
-            <div class="stat-card">
-                <div class="stat-label">RTK Fix Type</div>
+                <div class="stat-label">GPS Fix</div>
                 <div class="stat-value" id="fixType" style="font-size: 18px; color: #fbbf24;">GPS</div>
-                <div style="font-size: 11px; color: #a0a0a0; margin-top: 5px;">
-                    HDOP: <span id="hdop">--</span>
+                <div style="font-size: 12px; color: #e0e0e0; margin-top: 8px;">
+                    <span style="color: #a0a0a0;">Satellites:</span> <span id="satellites">--</span><br>
+                    <span style="color: #a0a0a0;">HDOP:</span> <span id="hdop">--</span>
                 </div>
             </div>
 
             <div class="stat-card">
-                <div class="stat-label">Position Error</div>
+                <div class="stat-label">GPS Accuracy (HPE)</div>
                 <div class="stat-value" id="hpe">--<span class="stat-unit">m</span></div>
-                <div class="progress-bar" style="margin-top: 10px;">
+                <div class="progress-bar">
                     <div class="progress-fill" id="hpeBar" style="width: 0%"></div>
                 </div>
-                <div style="font-size: 11px; color: #a0a0a0; margin-top: 8px; text-align: center;" id="hpeDescription">
-                    Horizontal accuracy
+                <div id="hpeDescription" style="font-size: 12px; color: #a0a0a0; margin-top: 8px; text-align: center;">
+                    Waiting for data...
                 </div>
             </div>
 
             <div class="stat-card">
-                <div class="stat-label">GPS Heading & Speed</div>
+                <div class="stat-label">GPS Motion</div>
                 <div style="font-size: 12px; color: #e0e0e0; margin-top: 8px;">
                     <div style="margin-bottom: 4px;">
                         <span style="color: #a0a0a0;">Heading:</span>
@@ -78,31 +96,6 @@
                 </div>
                 <div style="font-size: 11px; color: #a0a0a0; margin-top: 8px; text-align: center;">
                     Only accurate when moving
-                </div>
-            </div>
-
-            <div class="stat-card">
-                <div class="stat-label">Wheel Odometry</div>
-                <div style="font-size: 12px; color: #e0e0e0; margin-top: 8px;">
-                    <div style="margin-bottom: 4px;">
-                        <span style="color: #a0a0a0;">Position:</span>
-                        X=<span id="odomX">0.00 m</span>, Y=<span id="odomY">0.00 m</span>
-                    </div>
-                    <div style="margin-bottom: 4px;">
-                        <span style="color: #a0a0a0;">Heading:</span>
-                        <span id="odomTheta">0.0°</span>
-                    </div>
-                    <div style="margin-bottom: 4px;">
-                        <span style="color: #a0a0a0;">Linear Vel:</span>
-                        <span id="odomLinearVel">0.00 km/h</span>
-                    </div>
-                    <div style="margin-bottom: 4px;">
-                        <span style="color: #a0a0a0;">Angular Vel:</span>
-                        <span id="odomAngularVel">0.00 rad/s</span>
-                    </div>
-                </div>
-                <div style="font-size: 11px; color: #a0a0a0; margin-top: 8px; text-align: center;">
-                    Dead reckoning from wheel encoders
                 </div>
             </div>
 
@@ -221,6 +214,31 @@
                         <div class="label">M4</div>
                         <div class="value" id="rpm3">--</div>
                     </div>
+                </div>
+            </div>
+
+            <div class="stat-card">
+                <div class="stat-label">Wheel Odometry</div>
+                <div style="font-size: 12px; color: #e0e0e0; margin-top: 8px;">
+                    <div style="margin-bottom: 4px;">
+                        <span style="color: #a0a0a0;">Position:</span>
+                        X=<span id="odomX">0.00 m</span>, Y=<span id="odomY">0.00 m</span>
+                    </div>
+                    <div style="margin-bottom: 4px;">
+                        <span style="color: #a0a0a0;">Heading:</span>
+                        <span id="odomTheta">0.0°</span>
+                    </div>
+                    <div style="margin-bottom: 4px;">
+                        <span style="color: #a0a0a0;">Linear Vel:</span>
+                        <span id="odomLinearVel">0.00 km/h</span>
+                    </div>
+                    <div style="margin-bottom: 4px;">
+                        <span style="color: #a0a0a0;">Angular Vel:</span>
+                        <span id="odomAngularVel">0.00 rad/s</span>
+                    </div>
+                </div>
+                <div style="font-size: 11px; color: #a0a0a0; margin-top: 8px; text-align: center;">
+                    Dead reckoning from wheel encoders
                 </div>
             </div>
 

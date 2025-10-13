@@ -72,6 +72,13 @@ class Dashboard {
     // Start RTK status updates
     this.updateRTKStatus();
     setInterval(() => this.updateRTKStatus(), 5000);
+
+    // Setup logging controls
+    this.setupLoggingControls();
+
+    // Start logging status updates
+    this.updateLoggingStatus();
+    setInterval(() => this.updateLoggingStatus(), 1000); // Update every second
   }
 
   private setupViewTabs(): void {
@@ -353,6 +360,90 @@ class Dashboard {
         this.wsConnection.sendCommand('test_speaker', {});
         console.log('Test speaker command sent');
       });
+    }
+  }
+
+  private setupLoggingControls(): void {
+    // Start button
+    const startBtn = document.getElementById('logStart');
+    if (startBtn) {
+      startBtn.addEventListener('click', async () => {
+        try {
+          const response = await fetch('/api/log/start', { method: 'POST' });
+          const data = await response.json();
+          if (!data.success) {
+            console.error('Failed to start logging:', data.error);
+            alert(`Failed to start logging: ${data.error}`);
+          }
+          this.updateLoggingStatus(); // Immediate update
+        } catch (error) {
+          console.error('Error starting logging:', error);
+          alert('Error starting logging');
+        }
+      });
+    }
+
+    // Pause button
+    const pauseBtn = document.getElementById('logPause');
+    if (pauseBtn) {
+      pauseBtn.addEventListener('click', async () => {
+        try {
+          // Check if currently paused
+          const statusResponse = await fetch('/api/log/status');
+          const status = await statusResponse.json();
+
+          // Toggle between pause and resume
+          const endpoint = status.paused ? '/api/log/resume' : '/api/log/pause';
+          const response = await fetch(endpoint, { method: 'POST' });
+          const data = await response.json();
+
+          if (!data.success) {
+            console.error('Failed to pause/resume logging:', data.error);
+            alert(`Failed to pause/resume logging: ${data.error}`);
+          }
+
+          // Update button text
+          pauseBtn.textContent = status.paused ? 'Pause' : 'Resume';
+          this.updateLoggingStatus(); // Immediate update
+        } catch (error) {
+          console.error('Error pausing/resuming logging:', error);
+        }
+      });
+    }
+
+    // Stop button
+    const stopBtn = document.getElementById('logStop');
+    if (stopBtn) {
+      stopBtn.addEventListener('click', async () => {
+        try {
+          const response = await fetch('/api/log/stop', { method: 'POST' });
+          const data = await response.json();
+          if (!data.success) {
+            console.error('Failed to stop logging:', data.error);
+            alert(`Failed to stop logging: ${data.error}`);
+          }
+          this.updateLoggingStatus(); // Immediate update
+        } catch (error) {
+          console.error('Error stopping logging:', error);
+          alert('Error stopping logging');
+        }
+      });
+    }
+  }
+
+  private async updateLoggingStatus(): Promise<void> {
+    try {
+      const response = await fetch('/api/log/status');
+      const data = await response.json();
+      this.ui.updateLoggingStatus(data);
+
+      // Update pause button text based on state
+      const pauseBtn = document.getElementById('logPause') as HTMLButtonElement;
+      if (pauseBtn && data.active) {
+        pauseBtn.textContent = data.paused ? 'Resume' : 'Pause';
+      }
+    } catch (error) {
+      console.error('Failed to fetch logging status:', error);
     }
   }
 }

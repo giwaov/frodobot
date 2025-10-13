@@ -25,6 +25,9 @@ var (
 // SDK-compatible data structure
 type SensorData struct {
 	Battery     int            `json:"battery"`
+	Voltage     float64        `json:"voltage"`            // Battery voltage in volts
+	Current     float64        `json:"current"`            // Current draw in amps
+	Power       float64        `json:"power"`              // Power consumption in watts
 	SignalLevel int            `json:"signal_level"`
 	Orientation int            `json:"orientation"`
 	Roll        float64        `json:"roll"`               // Roll angle in degrees

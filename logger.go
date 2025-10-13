@@ -75,10 +75,10 @@ func generateKeyMap() []string {
 	// Define the order of keys for encoding sensor data
 	// This must match the order used in sensorDataToArray()
 	return []string{
-		"battery", "signal_level", "orientation", "roll", "pitch", "yaw",
-		"lamp", "speed", "gps_signal", "avg_snr", "latitude", "longitude",
-		"altitude", "satellites", "fix_quality", "hdop", "hpe", "gps_heading",
-		"gps_speed", "vibration", "timestamp",
+		"battery", "voltage", "current", "power", "signal_level", "orientation",
+		"roll", "pitch", "yaw", "lamp", "speed", "gps_signal", "avg_snr",
+		"latitude", "longitude", "altitude", "satellites", "fix_quality",
+		"hdop", "hpe", "gps_heading", "gps_speed", "vibration", "timestamp",
 		// Array fields - we'll encode these as nested structures
 		"snr_values", "accels", "gyros", "mags", "rpms",
 		// Odometry fields
@@ -93,37 +93,40 @@ func sensorDataToArray(data *SensorData, keyMap []string) []interface{} {
 	arr := make([]interface{}, len(keyMap))
 
 	arr[0] = data.Battery
-	arr[1] = data.SignalLevel
-	arr[2] = data.Orientation
-	arr[3] = data.Roll
-	arr[4] = data.Pitch
-	arr[5] = data.Yaw
-	arr[6] = data.Lamp
-	arr[7] = data.Speed
-	arr[8] = data.GPSSignal
-	arr[9] = data.AvgSNR
-	arr[10] = data.Latitude
-	arr[11] = data.Longitude
-	arr[12] = data.Altitude
-	arr[13] = data.Satellites
-	arr[14] = data.FixQuality
-	arr[15] = data.HDOP
-	arr[16] = data.HPE
-	arr[17] = data.GPSHeading
-	arr[18] = data.GPSSpeed
-	arr[19] = data.Vibration
-	arr[20] = data.Timestamp
-	arr[21] = data.SNRValues
-	arr[22] = data.Accels
-	arr[23] = data.Gyros
-	arr[24] = data.Mags
-	arr[25] = data.RPMs
-	arr[26] = data.OdomX
-	arr[27] = data.OdomY
-	arr[28] = data.OdomTheta
-	arr[29] = data.OdomThetaDeg
-	arr[30] = data.OdomLinearVel
-	arr[31] = data.OdomAngularVel
+	arr[1] = data.Voltage
+	arr[2] = data.Current
+	arr[3] = data.Power
+	arr[4] = data.SignalLevel
+	arr[5] = data.Orientation
+	arr[6] = data.Roll
+	arr[7] = data.Pitch
+	arr[8] = data.Yaw
+	arr[9] = data.Lamp
+	arr[10] = data.Speed
+	arr[11] = data.GPSSignal
+	arr[12] = data.AvgSNR
+	arr[13] = data.Latitude
+	arr[14] = data.Longitude
+	arr[15] = data.Altitude
+	arr[16] = data.Satellites
+	arr[17] = data.FixQuality
+	arr[18] = data.HDOP
+	arr[19] = data.HPE
+	arr[20] = data.GPSHeading
+	arr[21] = data.GPSSpeed
+	arr[22] = data.Vibration
+	arr[23] = data.Timestamp
+	arr[24] = data.SNRValues
+	arr[25] = data.Accels
+	arr[26] = data.Gyros
+	arr[27] = data.Mags
+	arr[28] = data.RPMs
+	arr[29] = data.OdomX
+	arr[30] = data.OdomY
+	arr[31] = data.OdomTheta
+	arr[32] = data.OdomThetaDeg
+	arr[33] = data.OdomLinearVel
+	arr[34] = data.OdomAngularVel
 
 	return arr
 }
