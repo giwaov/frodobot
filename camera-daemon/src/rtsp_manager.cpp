@@ -5,7 +5,7 @@
 namespace frodo {
 
 RtspManager::RtspManager()
-    : demo_handle_(nullptr), initialized_(false) {
+    : demo_handle_(nullptr), initialized_(false), port_(0) {
     memset(sessions_, 0, sizeof(sessions_));
     pthread_mutex_init(&mutex_, nullptr);
 }
@@ -20,6 +20,8 @@ bool RtspManager::initialize(int port) {
         fprintf(stderr, "RTSP manager already initialized\n");
         return false;
     }
+
+    port_ = port;
 
     // Create RTSP server
     demo_handle_ = create_rtsp_demo(port);
@@ -102,6 +104,20 @@ void RtspManager::processEvents() {
     if (initialized_ && demo_handle_) {
         rtsp_do_event(demo_handle_);
     }
+}
+
+const char* RtspManager::getStreamUrl(int stream_id) const {
+    // Static buffer for URL - returns rtsp://localhost:port/live/X
+    // Note: In production, this should use the actual device IP
+    static char url_buffer[4][64];
+
+    if (stream_id < 0 || stream_id >= 4) {
+        return "invalid";
+    }
+
+    snprintf(url_buffer[stream_id], sizeof(url_buffer[stream_id]),
+             "rtsp://localhost:%d/live/%d", port_, stream_id);
+    return url_buffer[stream_id];
 }
 
 } // namespace frodo

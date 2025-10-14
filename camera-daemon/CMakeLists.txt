@@ -32,6 +32,7 @@ set(SOURCES
     src/main.cpp
     src/camera_manager.cpp
     src/rtsp_manager.cpp
+    src/ipc_server.cpp
 )
 
 # Create executable

@@ -41,11 +41,19 @@ public:
     // Check if initialized
     bool isInitialized() const { return initialized_; }
 
+    // Get RTSP stream URL for a specific stream
+    // stream_id: 0-3 (0=front main, 1=front sub, 2=rear main, 3=rear sub)
+    const char* getStreamUrl(int stream_id) const;
+
+    // Get RTSP server port
+    int getPort() const { return port_; }
+
 private:
     rtsp_demo_handle demo_handle_;
     rtsp_session_handle sessions_[4]; // 4 RTSP sessions for 4 streams
     pthread_mutex_t mutex_;
     bool initialized_;
+    int port_;
 };
 
 } // namespace frodo

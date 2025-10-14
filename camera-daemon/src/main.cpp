@@ -1,5 +1,6 @@
 #include "camera_manager.h"
 #include "rtsp_manager.h"
+#include "ipc_server.h"
 #include <getopt.h>
 #include <signal.h>
 #include <stdio.h>
@@ -43,6 +44,7 @@ static void print_usage(const char* prog_name) {
     printf("  -i, --iq-dir <path>    IQ calibration files directory (default: /oem/usr/share/iqfiles)\n");
     printf("  -n, --npu <0|1>        Enable NPU (default: 0)\n");
     printf("  -B, --buf-share <0|1>  Enable buffer sharing (default: 1)\n");
+    printf("  -I, --ipc-socket <path> IPC socket path (default: /tmp/frodo-camera.sock)\n");
     printf("  -?, --help             Show this help message\n\n");
     printf("Example:\n");
     printf("  %s -s 0 -W 1920 -H 1080 -w 720 -h 576 -f 30 -r 0 \\\n", prog_name);
@@ -86,10 +88,11 @@ int main(int argc, char* argv[]) {
     config.iq_file_dir = "/oem/usr/share/iqfiles";
 
     int rtsp_port = 554;
+    const char* ipc_socket_path = "/tmp/frodo-camera.sock";
     int current_sensor = -1;  // Track which sensor we're configuring
 
     // Command line options
-    static const char* short_opts = "s:W:H:w:h:f:r:b:p:i:n:B:?";
+    static const char* short_opts = "s:W:H:w:h:f:r:b:p:i:n:B:I:?";
     static const struct option long_opts[] = {
         {"sensor", required_argument, nullptr, 's'},
         {"main-width", required_argument, nullptr, 'W'},
@@ -103,6 +106,7 @@ int main(int argc, char* argv[]) {
         {"iq-dir", required_argument, nullptr, 'i'},
         {"npu", required_argument, nullptr, 'n'},
         {"buf-share", required_argument, nullptr, 'B'},
+        {"ipc-socket", required_argument, nullptr, 'I'},
         {"help", no_argument, nullptr, '?'},
         {nullptr, 0, nullptr, 0}
     };
@@ -165,6 +169,9 @@ int main(int argc, char* argv[]) {
         case 'B':
             config.enable_buf_share = (atoi(optarg) != 0);
             break;
+        case 'I':
+            ipc_socket_path = optarg;
+            break;
         case '?':
         default:
             print_usage(argv[0]);
@@ -203,6 +210,7 @@ int main(int argc, char* argv[]) {
     printf("\n");
     printf("  System:\n");
     printf("    RTSP Port: %d\n", rtsp_port);
+    printf("    IPC Socket: %s\n", ipc_socket_path);
     printf("    IQ Files: %s\n", config.iq_file_dir);
     printf("    NPU: %s\n", config.enable_npu ? "enabled" : "disabled");
     printf("    Buffer Sharing: %s\n", config.enable_buf_share ? "enabled" : "disabled");
@@ -244,18 +252,43 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
+    // Create and initialize IPC server
+    IpcServer ipc_server;
+    if (!ipc_server.initialize(ipc_socket_path, &camera_mgr, &rtsp_mgr)) {
+        fprintf(stderr, "Failed to initialize IPC server\n");
+        camera_mgr.stop();
+        rtsp_mgr.shutdown();
+        return 1;
+    }
+
+    if (!ipc_server.start()) {
+        fprintf(stderr, "Failed to start IPC server\n");
+        camera_mgr.stop();
+        rtsp_mgr.shutdown();
+        return 1;
+    }
+
     printf("\n===========================================\n");
     printf("Camera daemon running\n");
+    printf("  RTSP streams: rtsp://<ip>:%d/live/[0-3]\n", rtsp_port);
+    printf("  IPC socket: %s\n", ipc_socket_path);
     printf("Press Ctrl+C to stop\n");
     printf("===========================================\n\n");
 
-    // Main loop - just sleep until signal
+    // Main loop - process IPC events until shutdown
     while (!g_quit) {
-        sleep(1);
+        // Process IPC events (non-blocking)
+        if (!ipc_server.processEvents()) {
+            // IPC server requested shutdown
+            printf("Shutdown requested via IPC\n");
+            break;
+        }
+        usleep(10000);  // 10ms sleep to avoid busy-waiting
     }
 
     // Cleanup
     printf("\nShutting down...\n");
+    ipc_server.stop();
     camera_mgr.stop();
     rtsp_mgr.shutdown();
 
