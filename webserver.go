@@ -8,6 +8,8 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/exec"
+	"strings"
 	"sync"
 	"time"
 
@@ -159,6 +161,44 @@ var (
 	}
 )
 
+// processCleanupLoop monitors and kills stale frodobot and network manager processes
+func processCleanupLoop() {
+	processesToKill := []string{
+		"frodobot.bin",
+		"frodobot-uart",
+		"frodobot.sh",
+		"net_manager.sh",
+	}
+
+	for {
+		// Check for and kill stale processes
+		for _, processName := range processesToKill {
+			// Use pgrep to find process IDs (more reliable than ps|grep)
+			cmd := exec.Command("pgrep", "-f", processName)
+			output, err := cmd.Output()
+
+			if err == nil && len(output) > 0 {
+				// Process found, kill it
+				pids := strings.TrimSpace(string(output))
+				if pids != "" {
+					log.Printf("Found stale process %s (PID: %s), killing...", processName, strings.ReplaceAll(pids, "\n", ", "))
+
+					// Kill all matching processes
+					killCmd := exec.Command("killall", processName)
+					if err := killCmd.Run(); err != nil {
+						log.Printf("Warning: Failed to kill %s: %v", processName, err)
+					} else {
+						log.Printf("Successfully killed %s", processName)
+					}
+				}
+			}
+		}
+
+		// Wait 30 seconds before next check
+		time.Sleep(30 * time.Second)
+	}
+}
+
 func main() {
 	// Parse command line flags
 	debug := flag.Bool("debug", false, "Enable debug logging (print orientation data in real-time)")
@@ -197,6 +237,10 @@ func main() {
 	// Start network interface monitoring
 	startNetworkMonitor()
 	log.Println("Network interface monitoring started")
+
+	// Start process cleanup monitor (kills stale frodobot and network manager processes)
+	SupervisedGoroutine("Process cleanup monitor", processCleanupLoop, 30*time.Second)
+	log.Println("Process cleanup monitor started (checking every 30s)")
 
 	// Start WiFi status monitoring
 	go UpdateWiFiStatus()
