@@ -6,3 +6,4 @@ msgpack2json-arm
 webserver-arm
 webserver
 client/dist
+camera-daemon/build
