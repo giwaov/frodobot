@@ -6,9 +6,18 @@ CAMERA_BIN="/data/apps/camera-daemon"
 PID_FILE="/data/apps/camera-daemon.pid"
 LOG_FILE="/data/camera-daemon.log"
 
+# GOP (Group of Pictures) configuration
+# Lower GOP = lower latency but higher bandwidth
+# Higher GOP = higher latency but lower bandwidth
+# GOP=5  -> 0.17s latency, +40% bandwidth (ultra-low latency)
+# GOP=15 -> 0.50s latency, +15% bandwidth (low latency)
+# GOP=30 -> 1.00s latency, baseline (medium)
+# GOP=50 -> 1.67s latency, -10% bandwidth (default, lowest bandwidth)
+GOP=${GOP:-50}
+
 # Default camera configuration
-SENSOR_0_ARGS="-s 0 -W 1920 -H 1080 -w 720 -h 576 -f 30 -r 0"
-SENSOR_1_ARGS="-s 1 -W 1920 -H 1080 -w 720 -h 576 -f 30 -r 0"
+SENSOR_0_ARGS="-s 0 -W 1920 -H 1080 -w 720 -h 576 -f 30 -g $GOP -r 0"
+SENSOR_1_ARGS="-s 1 -W 1920 -H 1080 -w 720 -h 576 -f 30 -g $GOP -r 0"
 
 get_pid() {
     if [ -f "$PID_FILE" ]; then
@@ -127,6 +136,7 @@ status_camera() {
     if is_running; then
         PID=$(get_pid)
         echo "Camera daemon is running (PID: $PID)"
+        echo "Configuration: GOP=$GOP (keyframe every $(awk "BEGIN {printf \"%.2f\", $GOP/30}")s @ 30fps)"
 
         # Check if RTSP port 554 is listening
         if netstat -tln 2>/dev/null | grep ':554 ' > /dev/null; then
@@ -186,10 +196,17 @@ case "$1" in
         echo "  logs     - Follow log file (Ctrl+C to exit)"
         echo ""
         echo "Examples:"
-        echo "  $0 start    - Start camera daemon"
-        echo "  $0 restart  - Restart camera daemon"
-        echo "  $0 status   - Check status"
-        echo "  $0 logs     - View logs"
+        echo "  $0 start              - Start camera daemon with default GOP (50)"
+        echo "  GOP=15 $0 restart     - Restart with low latency (GOP=15)"
+        echo "  GOP=5 $0 restart      - Restart with ultra-low latency (GOP=5)"
+        echo "  $0 status             - Check status"
+        echo "  $0 logs               - View logs"
+        echo ""
+        echo "GOP Settings:"
+        echo "  GOP=5  -> 0.17s latency (ultra-low, +40% bandwidth)"
+        echo "  GOP=15 -> 0.50s latency (low, +15% bandwidth)"
+        echo "  GOP=30 -> 1.00s latency (medium)"
+        echo "  GOP=50 -> 1.67s latency (default, lowest bandwidth)"
         exit 1
         ;;
 esac

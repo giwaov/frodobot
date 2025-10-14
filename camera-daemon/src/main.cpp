@@ -40,6 +40,8 @@ static void print_usage(const char* prog_name) {
     printf("  -f, --fps <n>          Frames per second (default: 30)\n");
     printf("  -r, --hdr <0|1>        Enable HDR mode (default: 0)\n");
     printf("  -b, --bitrate <n>      Bitrate in kbps (default: 4096)\n");
+    printf("  -g, --gop <n>          GOP size - keyframe interval (default: 15 for low latency)\n");
+    printf("                         Lower = less latency but more bandwidth (5=ultra-low, 15=low, 30=medium, 50=high)\n");
     printf("  -p, --port <n>         RTSP server port (default: 554)\n");
     printf("  -i, --iq-dir <path>    IQ calibration files directory (default: /oem/usr/share/iqfiles)\n");
     printf("  -n, --npu <0|1>        Enable NPU (default: 0)\n");
@@ -71,6 +73,7 @@ int main(int argc, char* argv[]) {
     config.cameras[0].fps = 30;
     config.cameras[0].hdr_mode = false;
     config.cameras[0].bitrate = 4096;
+    config.cameras[0].gop = 15;  // Low latency: 0.5s @ 30fps
 
     // Camera 1 (rear) defaults
     config.cameras[1].sensor_id = 1;
@@ -81,6 +84,7 @@ int main(int argc, char* argv[]) {
     config.cameras[1].fps = 30;
     config.cameras[1].hdr_mode = false;
     config.cameras[1].bitrate = 4096;
+    config.cameras[1].gop = 15;  // Low latency: 0.5s @ 30fps
 
     // System defaults
     config.enable_npu = false;
@@ -92,7 +96,7 @@ int main(int argc, char* argv[]) {
     int current_sensor = -1;  // Track which sensor we're configuring
 
     // Command line options
-    static const char* short_opts = "s:W:H:w:h:f:r:b:p:i:n:B:I:?";
+    static const char* short_opts = "s:W:H:w:h:f:r:b:g:p:i:n:B:I:?";
     static const struct option long_opts[] = {
         {"sensor", required_argument, nullptr, 's'},
         {"main-width", required_argument, nullptr, 'W'},
@@ -102,6 +106,7 @@ int main(int argc, char* argv[]) {
         {"fps", required_argument, nullptr, 'f'},
         {"hdr", required_argument, nullptr, 'r'},
         {"bitrate", required_argument, nullptr, 'b'},
+        {"gop", required_argument, nullptr, 'g'},
         {"port", required_argument, nullptr, 'p'},
         {"iq-dir", required_argument, nullptr, 'i'},
         {"npu", required_argument, nullptr, 'n'},
@@ -157,6 +162,11 @@ int main(int argc, char* argv[]) {
                 config.cameras[current_sensor].bitrate = atoi(optarg);
             }
             break;
+        case 'g':
+            if (current_sensor >= 0 && current_sensor <= 1) {
+                config.cameras[current_sensor].gop = atoi(optarg);
+            }
+            break;
         case 'p':
             rtsp_port = atoi(optarg);
             break;
@@ -198,7 +208,9 @@ int main(int argc, char* argv[]) {
            config.cameras[0].fps, config.cameras[0].hdr_mode ? " (HDR)" : "");
     printf("    Sub:  %dx%d @ %d fps\n",
            config.cameras[0].sub_width, config.cameras[0].sub_height, config.cameras[0].fps);
-    printf("    Bitrate: %d kbps\n", config.cameras[0].bitrate);
+    printf("    Bitrate: %d kbps, GOP: %d (I-frame every %.2fs)\n",
+           config.cameras[0].bitrate, config.cameras[0].gop,
+           (float)config.cameras[0].gop / config.cameras[0].fps);
     printf("\n");
     printf("  Rear Camera (sensor 1):\n");
     printf("    Main: %dx%d @ %d fps%s\n",
@@ -206,7 +218,9 @@ int main(int argc, char* argv[]) {
            config.cameras[1].fps, config.cameras[1].hdr_mode ? " (HDR)" : "");
     printf("    Sub:  %dx%d @ %d fps\n",
            config.cameras[1].sub_width, config.cameras[1].sub_height, config.cameras[1].fps);
-    printf("    Bitrate: %d kbps\n", config.cameras[1].bitrate);
+    printf("    Bitrate: %d kbps, GOP: %d (I-frame every %.2fs)\n",
+           config.cameras[1].bitrate, config.cameras[1].gop,
+           (float)config.cameras[1].gop / config.cameras[1].fps);
     printf("\n");
     printf("  System:\n");
     printf("    RTSP Port: %d\n", rtsp_port);

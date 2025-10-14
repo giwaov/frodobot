@@ -25,6 +25,7 @@ struct CameraConfig {
     int fps;                // Frames per second (e.g., 30)
     bool hdr_mode;          // Enable HDR mode
     int bitrate;            // Bitrate in kbps (e.g., 4096)
+    int gop;                // GOP size (I-frame interval, e.g., 15 for low latency)
 };
 
 // Configuration for the entire camera system

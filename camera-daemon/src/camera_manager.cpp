@@ -321,7 +321,9 @@ bool CameraManager::createVENCChannels() {
         }
 
         // Common VENC settings
-        ctx_->venc[i].u32Gop = 50;  // I-frame every 1.67s @ 30fps
+        // Use GOP from camera config (15 = 0.5s, 10 = 0.33s, 5 = 0.17s @ 30fps)
+        int gop = (i < 2) ? config_.cameras[0].gop : config_.cameras[1].gop;
+        ctx_->venc[i].u32Gop = gop;
         // Use bitrate from the camera config
         int bitrate = (i < 2) ? config_.cameras[0].bitrate : config_.cameras[1].bitrate;
         ctx_->venc[i].u32BitRate = bitrate;
