@@ -51,8 +51,14 @@ start_webserver() {
     # The system net_manager.sh automatically disables wlan0 when LTE gets an IP,
     # which breaks remote access. We want all interfaces to stay up.
     if [ -f "/etc/init.d/S96NetManeger" ]; then
-        /etc/init.d/S96NetManeger stop 2>/dev/null || true
+        echo "Stopping network manager..."
+        /etc/init.d/S96NetManeger stop >/dev/null 2>&1 || true
         killall net_manager.sh 2>/dev/null || true
+
+        # Verify it's stopped
+        if ps | grep net_manager.sh | grep -v grep >/dev/null 2>&1; then
+            echo "Warning: network manager still running"
+        fi
     fi
 
     # Check log file size and rotate if > 10MB
