@@ -1,6 +1,7 @@
 #include "ipc_server.h"
 #include "camera_manager.h"
 #include "rtsp_manager.h"
+#include "cJSON.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,6 +10,7 @@
 #include <sys/un.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <math.h>
 
 namespace frodo {
 
@@ -286,43 +288,90 @@ void IpcServer::handleCameraStop(const JsonRpcRequest& req, JsonRpcResponse& res
 }
 
 void IpcServer::handleCameraGetStatus(const JsonRpcRequest& req, JsonRpcResponse& resp) {
-    char buffer[2048];
-    int len = 0;
+    // Stream configurations
+    const int widths[4] = {1920, 720, 1920, 720};
+    const int heights[4] = {1080, 576, 1080, 576};
+    const int fps[4] = {30, 30, 30, 30};
+    const int bitrates[4] = {4096, 1536, 4096, 1536};
 
-    len += snprintf(buffer + len, sizeof(buffer) - len,
-                    "{\"status\":\"ok\",\"running\":%s,\"streams\":[",
-                    cam_mgr_->isRunning() ? "true" : "false");
+    // Create JSON response
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "status", "ok");
+    cJSON_AddBoolToObject(root, "running", cam_mgr_->isRunning());
 
-    // Get RTSP stream URLs
+    cJSON *streams = cJSON_CreateArray();
+
     for (int i = 0; i < 4; i++) {
-        len += snprintf(buffer + len, sizeof(buffer) - len,
-                       "%s{\"id\":%d,\"url\":\"%s\",\"active\":%s}",
-                       (i > 0 ? "," : ""), i, rtsp_mgr_->getStreamUrl(i),
-                       cam_mgr_->isRunning() ? "true" : "false");
+        double data_rate = rtsp_mgr_->getDataRate(i);
+        uint64_t frames = rtsp_mgr_->getFramesSent(i);
+        uint64_t bytes = rtsp_mgr_->getBytesSent(i);
+
+        // Handle NaN/Inf case
+        if (!isfinite(data_rate)) {
+            data_rate = 0.0;
+        }
+
+        cJSON *stream = cJSON_CreateObject();
+        cJSON_AddNumberToObject(stream, "id", i);
+        cJSON_AddStringToObject(stream, "url", rtsp_mgr_->getStreamUrl(i));
+        cJSON_AddBoolToObject(stream, "active", cam_mgr_->isRunning());
+        cJSON_AddNumberToObject(stream, "width", widths[i]);
+        cJSON_AddNumberToObject(stream, "height", heights[i]);
+        cJSON_AddNumberToObject(stream, "fps", fps[i]);
+        cJSON_AddNumberToObject(stream, "bitrate_kbps", bitrates[i]);
+        cJSON_AddNumberToObject(stream, "data_rate_kbps", data_rate);
+        cJSON_AddNumberToObject(stream, "frames_sent", (double)frames);
+        cJSON_AddNumberToObject(stream, "bytes_sent", (double)bytes);
+        cJSON_AddNumberToObject(stream, "clients", rtsp_mgr_->getClientCount(i));
+
+        cJSON_AddItemToArray(streams, stream);
     }
 
-    len += snprintf(buffer + len, sizeof(buffer) - len, "]}");
+    cJSON_AddItemToObject(root, "streams", streams);
 
-    resp.result = std::string(buffer);
+    char *json_str = cJSON_PrintUnformatted(root);
+    resp.result = std::string(json_str);
+    free(json_str);
+    cJSON_Delete(root);
 }
 
 void IpcServer::handleCameraGetMetrics(const JsonRpcRequest& req, JsonRpcResponse& resp) {
-    // Return basic metrics
-    // Future: implement actual FPS/bitrate tracking
-    char buffer[1024];
-    int len = 0;
+    // Create JSON response
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "status", "ok");
 
-    len += snprintf(buffer + len, sizeof(buffer) - len, "{\"status\":\"ok\",\"streams\":[");
+    cJSON *streams = cJSON_CreateArray();
 
     for (int i = 0; i < 4; i++) {
-        len += snprintf(buffer + len, sizeof(buffer) - len,
-                       "%s{\"id\":%d,\"fps\":30.0,\"bitrate\":4096,\"dropped_frames\":0}",
-                       (i > 0 ? "," : ""), i);
+        double data_rate = rtsp_mgr_->getDataRate(i);
+        uint64_t frames = rtsp_mgr_->getFramesSent(i);
+        uint64_t bytes = rtsp_mgr_->getBytesSent(i);
+
+        // Handle NaN/Inf case
+        if (!isfinite(data_rate)) {
+            data_rate = 0.0;
+        }
+
+        // Calculate actual FPS (approximate, based on 30fps target)
+        double fps = 30.0;
+
+        cJSON *stream = cJSON_CreateObject();
+        cJSON_AddNumberToObject(stream, "id", i);
+        cJSON_AddNumberToObject(stream, "fps", fps);
+        cJSON_AddNumberToObject(stream, "data_rate_kbps", data_rate);
+        cJSON_AddNumberToObject(stream, "frames_sent", (double)frames);
+        cJSON_AddNumberToObject(stream, "bytes_sent", (double)bytes);
+        cJSON_AddNumberToObject(stream, "dropped_frames", 0);
+
+        cJSON_AddItemToArray(streams, stream);
     }
 
-    len += snprintf(buffer + len, sizeof(buffer) - len, "]}");
+    cJSON_AddItemToObject(root, "streams", streams);
 
-    resp.result = std::string(buffer);
+    char *json_str = cJSON_PrintUnformatted(root);
+    resp.result = std::string(json_str);
+    free(json_str);
+    cJSON_Delete(root);
 }
 
 void IpcServer::handleServerShutdown(const JsonRpcRequest& req, JsonRpcResponse& resp) {

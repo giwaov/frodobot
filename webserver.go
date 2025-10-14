@@ -234,6 +234,11 @@ func main() {
 	stateEstimator = estimation.NewStateEstimator()
 	log.Println("State estimator initialized (waiting for first GPS fix)")
 
+	// Initialize camera manager
+	if err := initCameraManager(); err != nil {
+		log.Printf("Warning: Failed to initialize camera manager: %v", err)
+	}
+
 	// Start network interface monitoring
 	startNetworkMonitor()
 	log.Println("Network interface monitoring started")
@@ -294,7 +299,15 @@ func main() {
 	// API endpoint
 	http.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"status":"ok","time":"%s"}`, time.Now().Format(time.RFC3339))
+
+		status := map[string]interface{}{
+			"status": "ok",
+			"time":   time.Now().Format(time.RFC3339),
+			"uptime": time.Since(startTime).Seconds(),
+			"camera": GetCameraStatusSummary(),
+		}
+
+		json.NewEncoder(w).Encode(status)
 	})
 
 	// Version endpoint
@@ -875,6 +888,11 @@ func main() {
 			"message": "LTE modem restarted.",
 		})
 	})
+
+	// Camera endpoints
+	http.HandleFunc("/api/camera/status", handleCameraStatus)
+	http.HandleFunc("/api/camera/metrics", handleCameraMetrics)
+	http.HandleFunc("/api/camera/control", handleCameraControl)
 
 	// Static file serving for audio recordings
 	http.Handle("/recordings/", http.StripPrefix("/recordings/", http.FileServer(http.Dir("/data/recordings"))))

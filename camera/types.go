@@ -15,13 +15,17 @@ type StreamConfig struct {
 
 // StreamStatus represents the status of a single stream
 type StreamStatus struct {
-	ID            int     `json:"id"`
-	URL           string  `json:"url"`
-	Active        bool    `json:"active"`
-	Resolution    string  `json:"resolution,omitempty"`
-	FPS           float64 `json:"fps,omitempty"`
-	Bitrate       int     `json:"bitrate,omitempty"`
-	DroppedFrames int64   `json:"dropped_frames,omitempty"`
+	ID           int     `json:"id"`
+	URL          string  `json:"url"`
+	Active       bool    `json:"active"`
+	Width        int     `json:"width"`                   // Video width in pixels
+	Height       int     `json:"height"`                  // Video height in pixels
+	FPS          int     `json:"fps"`                     // Target frames per second
+	BitrateKbps  int     `json:"bitrate_kbps"`            // Target bitrate in kbps
+	DataRateKbps float64 `json:"data_rate_kbps,omitempty"` // Actual measured data rate in kbps
+	FramesSent   uint64  `json:"frames_sent,omitempty"`
+	BytesSent    uint64  `json:"bytes_sent,omitempty"`
+	Clients      int     `json:"clients,omitempty"`
 }
 
 // Status represents the overall camera daemon status
@@ -39,6 +43,8 @@ type Metrics struct {
 type StreamMetrics struct {
 	ID            int     `json:"id"`
 	FPS           float64 `json:"fps"`
-	Bitrate       int     `json:"bitrate"`
+	DataRateKbps  float64 `json:"data_rate_kbps"`  // Actual measured data rate in kbps
+	FramesSent    uint64  `json:"frames_sent"`
+	BytesSent     uint64  `json:"bytes_sent"`
 	DroppedFrames int64   `json:"dropped_frames"`
 }

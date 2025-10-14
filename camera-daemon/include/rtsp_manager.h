@@ -48,12 +48,24 @@ public:
     // Get RTSP server port
     int getPort() const { return port_; }
 
+    // Get stream statistics
+    uint64_t getBytesSent(int stream_id) const;
+    uint64_t getFramesSent(int stream_id) const;
+    double getDataRate(int stream_id) const;  // Returns kbps
+    int getClientCount(int stream_id) const;   // Returns number of connected RTSP clients
+
 private:
     rtsp_demo_handle demo_handle_;
     rtsp_session_handle sessions_[4]; // 4 RTSP sessions for 4 streams
     pthread_mutex_t mutex_;
     bool initialized_;
     int port_;
+
+    // Stream statistics
+    mutable uint64_t bytes_sent_[4];
+    mutable uint64_t frames_sent_[4];
+    mutable uint64_t last_rate_calc_time_;
+    mutable uint64_t last_bytes_sent_[4];
 };
 
 } // namespace frodo

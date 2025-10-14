@@ -1,12 +1,17 @@
 #include "rtsp_manager.h"
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 namespace frodo {
 
 RtspManager::RtspManager()
-    : demo_handle_(nullptr), initialized_(false), port_(0) {
+    : demo_handle_(nullptr), initialized_(false), port_(0),
+      last_rate_calc_time_(0) {
     memset(sessions_, 0, sizeof(sessions_));
+    memset(bytes_sent_, 0, sizeof(bytes_sent_));
+    memset(frames_sent_, 0, sizeof(frames_sent_));
+    memset(last_bytes_sent_, 0, sizeof(last_bytes_sent_));
     pthread_mutex_init(&mutex_, nullptr);
 }
 
@@ -97,6 +102,23 @@ bool RtspManager::transmitVideo(int stream_id, const uint8_t* data, uint32_t len
     }
 
     int ret = rtsp_tx_video(sessions_[stream_id], data, len, pts);
+
+    // Always update statistics when transmitVideo is called (regardless of rtsp_tx_video return)
+    // The RTSP library may queue frames internally and return non-zero
+    bytes_sent_[stream_id] += len;
+    frames_sent_[stream_id]++;
+
+    // Debug: Print stats every 300 frames (10 seconds at 30fps)
+    if (frames_sent_[stream_id] == 1) {
+        printf("[Stream %d] First frame transmitted\n", stream_id);
+    }
+    if (frames_sent_[stream_id] % 300 == 0) {
+        printf("[Stream %d] Frames: %llu, Bytes: %llu (%.2f MB), ret=%d\n",
+               stream_id, (unsigned long long)frames_sent_[stream_id],
+               (unsigned long long)bytes_sent_[stream_id],
+               bytes_sent_[stream_id] / (1024.0 * 1024.0), ret);
+    }
+
     return ret == 0;
 }
 
@@ -118,6 +140,98 @@ const char* RtspManager::getStreamUrl(int stream_id) const {
     snprintf(url_buffer[stream_id], sizeof(url_buffer[stream_id]),
              "rtsp://localhost:%d/live/%d", port_, stream_id);
     return url_buffer[stream_id];
+}
+
+uint64_t RtspManager::getBytesSent(int stream_id) const {
+    if (stream_id < 0 || stream_id >= 4) {
+        return 0;
+    }
+    return bytes_sent_[stream_id];
+}
+
+uint64_t RtspManager::getFramesSent(int stream_id) const {
+    if (stream_id < 0 || stream_id >= 4) {
+        return 0;
+    }
+    return frames_sent_[stream_id];
+}
+
+double RtspManager::getDataRate(int stream_id) const {
+    if (stream_id < 0 || stream_id >= 4) {
+        return 0.0;
+    }
+
+    // Get current time in milliseconds
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t current_time = ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+
+    // Calculate rate over the last second
+    if (last_rate_calc_time_ == 0) {
+        // First call, initialize
+        last_rate_calc_time_ = current_time;
+        last_bytes_sent_[stream_id] = bytes_sent_[stream_id];
+        return 0.0;
+    }
+
+    uint64_t time_diff = current_time - last_rate_calc_time_;
+    if (time_diff < 1000) {
+        // Less than 1 second, use average since start
+        uint64_t total_bytes = bytes_sent_[stream_id];
+        return (total_bytes * 8.0) / time_diff;  // kbps
+    }
+
+    // Calculate rate in kbps based on last update
+    uint64_t bytes_diff = bytes_sent_[stream_id] - last_bytes_sent_[stream_id];
+    double rate_kbps = (bytes_diff * 8.0) / time_diff;  // Convert to kbps
+
+    // Update last values
+    last_rate_calc_time_ = current_time;
+    last_bytes_sent_[stream_id] = bytes_sent_[stream_id];
+
+    return rate_kbps;
+}
+
+int RtspManager::getClientCount(int stream_id) const {
+    if (!initialized_ || stream_id < 0 || stream_id >= 4) {
+        return 0;
+    }
+
+    // Count ESTABLISHED TCP connections on the RTSP port by reading /proc/net/tcp
+    // Port 554 in hex is 0x022A
+    FILE* fp = fopen("/proc/net/tcp", "r");
+    if (!fp) {
+        return 0;
+    }
+
+    int count = 0;
+    char line[512];
+
+    // Skip header line
+    if (fgets(line, sizeof(line), fp)) {
+        // Read each connection line
+        while (fgets(line, sizeof(line), fp)) {
+            unsigned int local_addr, local_port;
+            unsigned int rem_addr, rem_port;
+            unsigned int state;
+
+            // Parse the line: local_address rem_address st
+            // Format: "sl local_address rem_address st tx_queue rx_queue..."
+            if (sscanf(line, "%*d: %x:%x %x:%x %x",
+                      &local_addr, &local_port, &rem_addr, &rem_port, &state) == 5) {
+                // Check if this is our RTSP port (554 = 0x022A) and connection is ESTABLISHED (state = 01)
+                if (local_port == 0x022A && state == 0x01) {
+                    count++;
+                }
+            }
+        }
+    }
+
+    fclose(fp);
+
+    // Note: We can't distinguish which stream each client is connected to
+    // since all streams share the same TCP port. Return total client count.
+    return count;
 }
 
 } // namespace frodo

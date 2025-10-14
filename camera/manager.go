@@ -157,6 +157,11 @@ func (m *Manager) SetAutoRestart(enabled bool) {
 	m.autoRestart = enabled
 }
 
+// GetClient returns the IPC client for direct access
+func (m *Manager) GetClient() *IPCClient {
+	return m.client
+}
+
 // startDaemon starts the camera daemon process (must be called with lock held)
 func (m *Manager) startDaemon() error {
 	// Build command to start daemon

@@ -33,6 +33,7 @@ set(SOURCES
     src/camera_manager.cpp
     src/rtsp_manager.cpp
     src/ipc_server.cpp
+    src/cJSON.c
 )
 
 # Create executable

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -89,11 +90,8 @@ func (c *IPCClient) IsConnected() bool {
 	return c.conn != nil
 }
 
-// Call sends a JSON-RPC request and waits for the response
-func (c *IPCClient) Call(method string, params interface{}) (json.RawMessage, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
+// callInternal sends a JSON-RPC request and waits for the response (caller must hold lock)
+func (c *IPCClient) callInternal(method string, params interface{}) (json.RawMessage, error) {
 	if c.conn == nil {
 		return nil, fmt.Errorf("not connected to camera daemon")
 	}
@@ -160,6 +158,64 @@ func (c *IPCClient) Call(method string, params interface{}) (json.RawMessage, er
 	}
 
 	return resp.Result, nil
+}
+
+// Call sends a JSON-RPC request with automatic retry on connection errors
+func (c *IPCClient) Call(method string, params interface{}) (json.RawMessage, error) {
+	const maxRetries = 2
+	var lastErr error
+
+	for attempt := 0; attempt < maxRetries; attempt++ {
+		c.mu.Lock()
+
+		// If connection is broken, try to reconnect
+		if c.conn == nil && attempt > 0 {
+			conn, err := net.DialTimeout("unix", c.socketPath, c.timeout)
+			if err != nil {
+				c.mu.Unlock()
+				lastErr = fmt.Errorf("failed to reconnect: %w", err)
+				time.Sleep(100 * time.Millisecond) // Brief pause before retry
+				continue
+			}
+			c.conn = conn
+		}
+
+		result, err := c.callInternal(method, params)
+		c.mu.Unlock()
+
+		if err == nil {
+			return result, nil
+		}
+
+		lastErr = err
+
+		// If it's a connection error (broken pipe, EOF, etc), retry
+		// Otherwise, return immediately
+		if !isConnectionError(err) {
+			return nil, err
+		}
+
+		// Brief pause before retry
+		if attempt < maxRetries-1 {
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+
+	return nil, fmt.Errorf("call failed after %d attempts: %w", maxRetries, lastErr)
+}
+
+// isConnectionError checks if an error is a connection-related error that should trigger a retry
+func isConnectionError(err error) bool {
+	if err == nil {
+		return false
+	}
+	errStr := err.Error()
+	return (errStr == "not connected to camera daemon" ||
+		strings.Contains(errStr, "broken pipe") ||
+		strings.Contains(errStr, "EOF") ||
+		strings.Contains(errStr, "connection reset") ||
+		strings.Contains(errStr, "failed to send request") ||
+		strings.Contains(errStr, "failed to read response"))
 }
 
 // GetStatus retrieves the current camera status
