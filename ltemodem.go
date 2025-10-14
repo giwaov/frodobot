@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tarm/serial"
 )
 
 // LTE modem status structure
@@ -38,32 +40,200 @@ type LTEConfig struct {
 	AutoConnect bool `json:"auto_connect"` // Auto-connect on startup
 }
 
+// AT command request for queue
+type ATCommandRequest struct {
+	Command  string
+	Response chan ATCommandResponse
+}
+
+// AT command response
+type ATCommandResponse struct {
+	Output string
+	Error  error
+}
+
 var (
 	currentLTEStatus LTEStatus
 	lteStatusMutex   sync.RWMutex
-	atCommandMutex   sync.Mutex // Serialize AT commands to prevent interference
 	lteConfigPath    = "/userdata/lte_config.json"
+	atCommandQueue   chan ATCommandRequest // Command queue
+	cachedIMEI       string                 // Cache IMEI (never changes)
+	cachedIMEIMutex  sync.RWMutex
+	lteSerialPort    *serial.Port          // Persistent serial port connection
+	lteSerialMutex   sync.Mutex            // Protect serial port access
 )
 
-// AT command execution via direct serial communication
-func sendATCommand(command string) (string, error) {
-	// Lock to ensure only one AT command runs at a time
-	atCommandMutex.Lock()
-	defer atCommandMutex.Unlock()
-
-	// Use file descriptor redirection to keep port open for both write and read
-	// This prevents signal issues with background processes
-	cmdStr := fmt.Sprintf("exec 3<>/dev/ttyUSB2; echo -e '%s\\r' >&3; sleep 0.5; timeout -t 1 cat <&3; exec 3>&-", command)
-	cmd := exec.Command("sh", "-c", cmdStr)
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		// Timeout exit code 143 is expected and means we got the response
-		if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 143 {
-			return string(output), nil
-		}
-		return "", fmt.Errorf("AT command failed: %v, output: %s", err, string(output))
+// Initialize LTE command queue and processor
+func InitLTECommandQueue() {
+	// Open serial port to modem
+	config := &serial.Config{
+		Name:        "/dev/ttyUSB2",
+		Baud:        115200,
+		ReadTimeout: time.Second * 2,
 	}
-	return string(output), nil
+
+	var err error
+	lteSerialPort, err = serial.OpenPort(config)
+	if err != nil {
+		log.Printf("Warning: Failed to open LTE modem port: %v", err)
+		log.Println("LTE modem functionality will be disabled")
+		return
+	}
+
+	log.Println("LTE modem serial port opened: /dev/ttyUSB2")
+
+	// Initialize command queue
+	atCommandQueue = make(chan ATCommandRequest, 10) // Buffer up to 10 commands
+	go processATCommandQueue()
+	log.Println("LTE command queue initialized")
+}
+
+// Process AT commands from queue sequentially at modem speed
+func processATCommandQueue() {
+	for req := range atCommandQueue {
+		// Execute command directly (no mutex needed - queue serializes)
+		output, err := sendATCommandDirect(req.Command)
+
+		// Send response back
+		req.Response <- ATCommandResponse{
+			Output: output,
+			Error:  err,
+		}
+		close(req.Response)
+
+		// Rate limit: wait between commands to avoid buffer overflow
+		// Modem needs ~1.5 seconds per command based on observed behavior
+		time.Sleep(1500 * time.Millisecond)
+	}
+}
+
+// Send AT command via queue (use this instead of sendATCommandDirect)
+func sendATCommand(command string) (string, error) {
+	// Create response channel
+	responseChan := make(chan ATCommandResponse, 1)
+
+	// Enqueue command
+	request := ATCommandRequest{
+		Command:  command,
+		Response: responseChan,
+	}
+
+	// Send to queue (non-blocking with timeout)
+	select {
+	case atCommandQueue <- request:
+		// Command queued successfully
+	case <-time.After(5 * time.Second):
+		return "", fmt.Errorf("command queue full, timeout")
+	}
+
+	// Wait for response (with timeout)
+	select {
+	case resp := <-responseChan:
+		return resp.Output, resp.Error
+	case <-time.After(10 * time.Second):
+		return "", fmt.Errorf("command response timeout")
+	}
+}
+
+// Direct AT command execution using proper serial I/O
+func sendATCommandDirect(command string) (string, error) {
+	if lteSerialPort == nil {
+		return "", fmt.Errorf("LTE serial port not open")
+	}
+
+	lteSerialMutex.Lock()
+	defer lteSerialMutex.Unlock()
+
+	// Flush input buffer by reading with short timeout
+	lteSerialPort.Flush()
+	buf := make([]byte, 4096)
+	lteSerialPort.Read(buf) // Drain any pending data
+
+	// Send AT command with \r\n terminator
+	_, err := lteSerialPort.Write([]byte(command + "\r\n"))
+	if err != nil {
+		return "", fmt.Errorf("failed to write command: %v", err)
+	}
+
+	// Read response with timeout (port has 2 second read timeout configured)
+	var response strings.Builder
+	startTime := time.Now()
+	foundOK := false
+	foundError := false
+
+	for time.Since(startTime) < 3*time.Second {
+		n, err := lteSerialPort.Read(buf)
+		if err != nil && err.Error() != "EOF" {
+			// Timeout is ok, just stop reading
+			if strings.Contains(err.Error(), "timeout") {
+				break
+			}
+			return "", fmt.Errorf("read error: %v", err)
+		}
+
+		if n > 0 {
+			response.Write(buf[:n])
+			responseStr := response.String()
+
+			// Check for terminators
+			if strings.Contains(responseStr, "\nOK\r") || strings.Contains(responseStr, "\r\nOK\r\n") {
+				foundOK = true
+				break
+			}
+			if strings.Contains(responseStr, "ERROR") {
+				foundError = true
+				break
+			}
+		}
+
+		// Small delay between reads
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	output := response.String()
+
+	// Parse response: filter echo, empty lines, terminators
+	var filteredLines []string
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		line = strings.Trim(line, "\r")
+
+		// Skip empty lines
+		if line == "" {
+			continue
+		}
+
+		// Skip command echo
+		if line == command || strings.HasPrefix(line, command) {
+			continue
+		}
+
+		// Skip terminators
+		if line == "OK" || line == "ERROR" {
+			continue
+		}
+
+		// Skip lines that are just AT+ (echo fragments)
+		if strings.HasPrefix(line, "AT+") && !strings.HasPrefix(line, "+") {
+			continue
+		}
+
+		// This is actual response data
+		filteredLines = append(filteredLines, line)
+	}
+
+	result := strings.Join(filteredLines, "\n")
+
+	// Check if we got a valid response
+	if !foundOK && !foundError && result == "" {
+		return "", fmt.Errorf("no response from modem")
+	}
+
+	if foundError && result == "" {
+		return "", fmt.Errorf("modem returned ERROR")
+	}
+
+	return result, nil
 }
 
 // Get LTE signal strength using AT+CSQ
@@ -206,8 +376,18 @@ func checkSIMPresent() bool {
 	return false
 }
 
-// Get IMEI using AT+CGSN
+// Get IMEI using AT+CGSN (cached - IMEI never changes)
 func getIMEI() (string, error) {
+	// Check cache first
+	cachedIMEIMutex.RLock()
+	if cachedIMEI != "" {
+		imei := cachedIMEI
+		cachedIMEIMutex.RUnlock()
+		return imei, nil
+	}
+	cachedIMEIMutex.RUnlock()
+
+	// Fetch from modem
 	output, err := sendATCommand("AT+CGSN")
 	if err != nil {
 		return "", err
@@ -218,6 +398,10 @@ func getIMEI() (string, error) {
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
 		if len(line) == 15 && regexp.MustCompile(`^\d{15}$`).MatchString(line) {
+			// Cache for future calls
+			cachedIMEIMutex.Lock()
+			cachedIMEI = line
+			cachedIMEIMutex.Unlock()
 			return line, nil
 		}
 	}
@@ -364,6 +548,9 @@ func GetCurrentLTEStatus() LTEStatus {
 func InitLTE() error {
 	log.Println("Initializing LTE modem...")
 
+	// Initialize command queue first
+	InitLTECommandQueue()
+
 	// Load configuration
 	config, err := LoadLTEConfig()
 	if err != nil {
@@ -408,7 +595,8 @@ func UpdateLTEStatus() {
 			lteStatusMutex.Unlock()
 		}
 
-		time.Sleep(10 * time.Second)
+		// Poll every 30 seconds (6 commands × 1.5s = 9s per cycle, plus margin)
+		time.Sleep(30 * time.Second)
 	}
 }
 

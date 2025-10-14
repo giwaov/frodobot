@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"log"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -168,10 +169,26 @@ func startGPSReader(gpsData *GPSData, gpsMutex *sync.RWMutex) {
 	log.Println("GPS reader started on /dev/ttyS2")
 
 	go func() {
+		// Catch and log any panics that would crash the GPS reader
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("GPS reader goroutine CRASHED: %v", r)
+				// Log stack trace
+				buf := make([]byte, 4096)
+				n := runtime.Stack(buf, false)
+				log.Printf("GPS reader stack trace:\n%s", buf[:n])
+			}
+		}()
+
 		scanner := bufio.NewScanner(port)
 
 		// Temporary GPS data to accumulate SNR from multiple GSV sentences
 		var tempGPS GPSData
+
+		// Track updates for diagnostics
+		updateCount := 0
+		lastLogTime := time.Now()
+		lastFixQuality := -1
 
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
@@ -202,6 +219,20 @@ func startGPSReader(gpsData *GPSData, gpsMutex *sync.RWMutex) {
 					gpsData.Heading = tempGPS.Heading
 					gpsData.Speed = tempGPS.Speed
 					gpsMutex.Unlock()
+
+					updateCount++
+
+					// Log fix quality changes or periodic updates
+					if gps.FixQuality != lastFixQuality {
+						log.Printf("GPS fix quality changed: %d → %d (sats=%d, lat=%.6f, lon=%.6f)",
+							lastFixQuality, gps.FixQuality, gps.Satellites, gps.Latitude, gps.Longitude)
+						lastFixQuality = gps.FixQuality
+					} else if time.Since(lastLogTime) > 30*time.Second && gps.FixQuality > 0 {
+						log.Printf("GPS update: fix=%d, sats=%d, lat=%.6f, lon=%.6f, HDOP=%.2f (%.0f updates/30s)",
+							gps.FixQuality, gps.Satellites, gps.Latitude, gps.Longitude, gps.HDOP, float64(updateCount)*30.0/time.Since(lastLogTime).Seconds())
+						lastLogTime = time.Now()
+						updateCount = 0
+					}
 
 					// Update state estimator with GPS measurement
 					// Calculate HPE (Horizontal Position Error) from HDOP
@@ -247,6 +278,13 @@ func startGPSReader(gpsData *GPSData, gpsMutex *sync.RWMutex) {
 			if strings.Contains(line, "GSV") {
 				parseGSV(line, &tempGPS)
 			}
+		}
+
+		// Scanner exited - check for errors
+		if err := scanner.Err(); err != nil {
+			log.Printf("GPS reader error: %v", err)
+		} else {
+			log.Printf("GPS reader exited (EOF or port closed)")
 		}
 	}()
 }
