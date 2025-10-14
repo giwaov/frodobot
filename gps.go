@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"fmt"
 	"log"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -158,29 +157,18 @@ func getGPSSerialPort() (*serial.Port, error) {
 	return gpsSerialPort, nil
 }
 
-// Start GPS reader (runs in background)
-func startGPSReader(gpsData *GPSData, gpsMutex *sync.RWMutex) {
+// GPS reader function (runs continuously, supervised)
+func gpsReaderLoop(gpsData *GPSData, gpsMutex *sync.RWMutex) {
 	port, err := getGPSSerialPort()
 	if err != nil {
 		log.Printf("Warning: Failed to open GPS port /dev/ttyS2: %v", err)
+		time.Sleep(5 * time.Second) // Wait before supervisor retries
 		return
 	}
 
 	log.Println("GPS reader started on /dev/ttyS2")
 
-	go func() {
-		// Catch and log any panics that would crash the GPS reader
-		defer func() {
-			if r := recover(); r != nil {
-				log.Printf("GPS reader goroutine CRASHED: %v", r)
-				// Log stack trace
-				buf := make([]byte, 4096)
-				n := runtime.Stack(buf, false)
-				log.Printf("GPS reader stack trace:\n%s", buf[:n])
-			}
-		}()
-
-		scanner := bufio.NewScanner(port)
+	scanner := bufio.NewScanner(port)
 
 		// Temporary GPS data to accumulate SNR from multiple GSV sentences
 		var tempGPS GPSData
@@ -280,11 +268,17 @@ func startGPSReader(gpsData *GPSData, gpsMutex *sync.RWMutex) {
 			}
 		}
 
-		// Scanner exited - check for errors
-		if err := scanner.Err(); err != nil {
-			log.Printf("GPS reader error: %v", err)
-		} else {
-			log.Printf("GPS reader exited (EOF or port closed)")
-		}
-	}()
+	// Scanner exited - check for errors
+	if err := scanner.Err(); err != nil {
+		log.Printf("GPS reader error: %v", err)
+	} else {
+		log.Printf("GPS reader exited (EOF or port closed)")
+	}
+}
+
+// Start GPS reader with supervision
+func startGPSReader(gpsData *GPSData, gpsMutex *sync.RWMutex) {
+	SupervisedGoroutine("GPS reader", func() {
+		gpsReaderLoop(gpsData, gpsMutex)
+	}, 30*time.Second)
 }

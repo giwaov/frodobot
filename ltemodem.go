@@ -84,12 +84,14 @@ func InitLTECommandQueue() {
 
 	// Initialize command queue
 	atCommandQueue = make(chan ATCommandRequest, 10) // Buffer up to 10 commands
-	go processATCommandQueue()
+	SupervisedGoroutine("LTE AT command processor", processATCommandQueue, 30*time.Second)
 	log.Println("LTE command queue initialized")
 }
 
 // Process AT commands from queue sequentially at modem speed
 func processATCommandQueue() {
+	log.Println("LTE AT command processor started")
+
 	for req := range atCommandQueue {
 		// Execute command directly (no mutex needed - queue serializes)
 		output, err := sendATCommandDirect(req.Command)
@@ -105,6 +107,9 @@ func processATCommandQueue() {
 		// Modem needs ~1.5 seconds per command based on observed behavior
 		time.Sleep(1500 * time.Millisecond)
 	}
+
+	// Should never reach here unless channel is closed
+	log.Println("LTE AT command processor exited (channel closed)")
 }
 
 // Send AT command via queue (use this instead of sendATCommandDirect)

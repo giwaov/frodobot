@@ -36,90 +36,101 @@ func startHardwareReader() {
 
 	log.Println("Serial port /dev/ttyS0 opened successfully")
 
-	// Start UCP telemetry reader
-	go func() {
-		defer port.Close()
-		packetCount := 0
-		errorCount := 0
-		lastLogTime := time.Now()
-		lastPacketTime := time.Now()
-		consecutiveErrors := 0
-		loopCount := 0
+	// Start UCP telemetry reader with supervision
+	SupervisedGoroutine("UCP telemetry reader", func() {
+		ucpTelemetryReaderLoop(port)
+	}, 30*time.Second)
 
-		for {
-			loopCount++
-			if debugMode && loopCount%100 == 0 {
-				log.Printf("[LOOP] Iteration %d - calling ReadUCPPacket...", loopCount)
-			}
-			packet, err := ReadUCPPacket(port)
-			if debugMode && loopCount%100 == 0 {
-				log.Printf("[LOOP] Iteration %d - ReadUCPPacket returned (err=%v)", loopCount, err)
-			}
-			if err != nil {
-				errorCount++
-				consecutiveErrors++
+	// Start GPS reader
+	startGPSReader(&currentGPS, &gpsMutex)
+}
 
-				// Log if we haven't received data for a while
-				timeSinceLastPacket := time.Since(lastPacketTime)
-				if timeSinceLastPacket > 2*time.Second {
-					log.Printf("[ERROR] No data for %.1fs - Last error: %v", timeSinceLastPacket.Seconds(), err)
-					lastPacketTime = time.Now() // Reset to avoid spam
-				}
+// UCP telemetry reader loop (runs continuously, supervised)
+func ucpTelemetryReaderLoop(port *serial.Port) {
+	defer port.Close()
 
-				// Log if too many consecutive errors
-				if consecutiveErrors == 20 && debugMode {
-					log.Printf("[ERROR] %d consecutive read errors. Last error: %v", consecutiveErrors, err)
-				}
+	log.Println("UCP telemetry reader started on /dev/ttyS0")
 
-				// Log stats every 10 seconds
-				if time.Since(lastLogTime) > 10*time.Second {
-					log.Printf("UCP Stats: %d packets, %d errors in last 10s", packetCount, errorCount)
-					packetCount = 0
-					errorCount = 0
-					lastLogTime = time.Now()
-				}
-				continue
+	packetCount := 0
+	errorCount := 0
+	lastLogTime := time.Now()
+	lastPacketTime := time.Now()
+	consecutiveErrors := 0
+	loopCount := 0
+
+	for {
+		loopCount++
+		if debugMode && loopCount%100 == 0 {
+			log.Printf("[LOOP] Iteration %d - calling ReadUCPPacket...", loopCount)
+		}
+		packet, err := ReadUCPPacket(port)
+		if debugMode && loopCount%100 == 0 {
+			log.Printf("[LOOP] Iteration %d - ReadUCPPacket returned (err=%v)", loopCount, err)
+		}
+		if err != nil {
+			errorCount++
+			consecutiveErrors++
+
+			// Log if we haven't received data for a while
+			timeSinceLastPacket := time.Since(lastPacketTime)
+			if timeSinceLastPacket > 2*time.Second {
+				log.Printf("[ERROR] No data for %.1fs - Last error: %v", timeSinceLastPacket.Seconds(), err)
+				lastPacketTime = time.Now() // Reset to avoid spam
 			}
 
-			// Successfully received packet
-			lastPacketTime = time.Now()
-			if consecutiveErrors > 0 && debugMode {
-				log.Printf("[DEBUG] Recovered after %d errors", consecutiveErrors)
-			}
-			consecutiveErrors = 0
-			packetCount++
-
-			// Handle different packet types
-			if packet.CalibrationRequest {
-				handleCalibrationRequest(port)
-			} else if packet.Telemetry != nil {
-				handleTelemetryPacket(packet.Telemetry, packetCount)
-			} else if packet.Calibration != nil {
-				handleCalibrationData(port, packet)
+			// Log if too many consecutive errors
+			if consecutiveErrors == 20 && debugMode {
+				log.Printf("[ERROR] %d consecutive read errors. Last error: %v", consecutiveErrors, err)
 			}
 
-			// Log and update stats periodically
+			// Log stats every 10 seconds
 			if time.Since(lastLogTime) > 10*time.Second {
-				dataRate := float64(packetCount) / 10.0
-				log.Printf("UCP Stats: %d packets, %d errors in last 10s (%.1f Hz)", packetCount, errorCount, dataRate)
-
-				// Update global stats
-				statsMutex.Lock()
-				currentStats.PacketsLast10s = packetCount
-				currentStats.ErrorsLast10s = errorCount
-				currentStats.DataRateHz = dataRate
-				currentStats.Uptime = time.Since(startTime)
-				statsMutex.Unlock()
-
+				log.Printf("UCP Stats: %d packets, %d errors in last 10s", packetCount, errorCount)
 				packetCount = 0
 				errorCount = 0
 				lastLogTime = time.Now()
 			}
+			continue
 		}
-	}()
 
-	// Start GPS reader
-	startGPSReader(&currentGPS, &gpsMutex)
+		// Successfully received packet
+		lastPacketTime = time.Now()
+		if consecutiveErrors > 0 && debugMode {
+			log.Printf("[DEBUG] Recovered after %d errors", consecutiveErrors)
+		}
+		consecutiveErrors = 0
+		packetCount++
+
+		// Handle different packet types
+		if packet.CalibrationRequest {
+			handleCalibrationRequest(port)
+		} else if packet.Telemetry != nil {
+			handleTelemetryPacket(packet.Telemetry, packetCount)
+		} else if packet.Calibration != nil {
+			handleCalibrationData(port, packet)
+		}
+
+		// Log and update stats periodically
+		if time.Since(lastLogTime) > 10*time.Second {
+			dataRate := float64(packetCount) / 10.0
+			log.Printf("UCP Stats: %d packets, %d errors in last 10s (%.1f Hz)", packetCount, errorCount, dataRate)
+
+			// Update global stats
+			statsMutex.Lock()
+			currentStats.PacketsLast10s = packetCount
+			currentStats.ErrorsLast10s = errorCount
+			currentStats.DataRateHz = dataRate
+			currentStats.Uptime = time.Since(startTime)
+			statsMutex.Unlock()
+
+			packetCount = 0
+			errorCount = 0
+			lastLogTime = time.Now()
+		}
+	}
+
+	// Should never reach here unless port is closed
+	log.Println("UCP telemetry reader exited (port closed)")
 }
 
 // Handle calibration request from STM32
