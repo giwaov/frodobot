@@ -245,4 +245,11 @@ int RtspManager::getClientCount(int stream_id) const {
     return count;
 }
 
+rtsp_session_handle RtspManager::getSession(int stream_id) const {
+    if (!initialized_ || stream_id < 0 || stream_id >= 4) {
+        return nullptr;
+    }
+    return sessions_[stream_id];
+}
+
 } // namespace frodo

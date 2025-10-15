@@ -115,6 +115,13 @@ private:
     // MPP channel structures
     MPP_CHN_S vi_chn_[4];
     MPP_CHN_S venc_chn_[4];
+
+    // H.265 codec parameters (VPS/SPS/PPS) for each channel
+    struct H265CodecData {
+        uint8_t* data;           // Combined VPS+SPS+PPS data
+        uint32_t length;         // Total length of codec data
+        bool initialized;        // Flag to track if codec data has been set
+    } h265_codec_data_[4];
 };
 
 } // namespace frodo

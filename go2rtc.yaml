@@ -1,0 +1,32 @@
+# go2rtc configuration for Frodobot camera streams
+# Provides WebRTC streaming of RTSP H.265 camera feeds to web browsers
+
+# Stream definitions
+streams:
+  # Front camera streams
+  front-sd: rtsp://127.0.0.1:554/live/0    # Front SD: 1920x1080 @ 30fps
+  front-hd: rtsp://127.0.0.1:554/live/1    # Front HD: 720x576 @ 30fps
+
+  # Rear camera streams
+  rear-sd: rtsp://127.0.0.1:554/live/2     # Rear SD: 1920x1080 @ 30fps
+  rear-hd: rtsp://127.0.0.1:554/live/3     # Rear HD: 720x576 @ 30fps
+
+# API configuration
+api:
+  listen: ":1984"  # HTTP API and WebUI on port 1984
+
+# WebRTC configuration
+webrtc:
+  listen: ":8555"  # WebRTC TCP port
+  # Use STUN servers for NAT traversal
+  ice_servers:
+    - urls: [stun:stun.l.google.com:19302]
+
+# RTSP server (optional - for re-streaming)
+rtsp:
+  listen: ":8554"  # Alternative RTSP port (554 used by camera daemon)
+
+# Logging
+log:
+  level: info  # Options: trace, debug, info, warn, error
+  format: text

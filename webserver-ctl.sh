@@ -1,11 +1,12 @@
 #!/bin/sh
-# Frodobot Web Server & Camera Daemon Control Script
+# Frodobot Web Server, Camera Daemon & go2rtc Control Script
 # Usage: webserver-ctl.sh {start|stop|restart|status|logs}
 
 WEBSERVER_BIN="/data/apps/webserver"
 PID_FILE="/data/apps/webserver.pid"
 LOG_FILE="/data/webserver.log"
 CAMERA_CTL="/data/apps/camera-daemon-ctl.sh"
+GO2RTC_CTL="/data/apps/go2rtc-ctl.sh"
 
 get_pid() {
     if [ -f "$PID_FILE" ]; then
@@ -102,6 +103,12 @@ start_webserver() {
             "$CAMERA_CTL" start
         fi
 
+        # Start go2rtc if control script exists
+        if [ -x "$GO2RTC_CTL" ]; then
+            echo ""
+            "$GO2RTC_CTL" start
+        fi
+
         return 0
     else
         echo "Failed to start web server. Check logs:"
@@ -112,7 +119,13 @@ start_webserver() {
 }
 
 stop_webserver() {
-    # Stop camera daemon first if control script exists
+    # Stop go2rtc first if control script exists
+    if [ -x "$GO2RTC_CTL" ]; then
+        "$GO2RTC_CTL" stop
+        echo ""
+    fi
+
+    # Stop camera daemon if control script exists
     if [ -x "$CAMERA_CTL" ]; then
         "$CAMERA_CTL" stop
         echo ""
@@ -180,6 +193,13 @@ status_webserver() {
         "$CAMERA_CTL" status
     fi
 
+    # Show go2rtc status if control script exists
+    if [ -x "$GO2RTC_CTL" ]; then
+        echo ""
+        echo "=== go2rtc WebRTC Streaming ==="
+        "$GO2RTC_CTL" status
+    fi
+
     if is_running; then
         return 0
     else
@@ -222,21 +242,24 @@ case "$1" in
         echo "Usage: $0 {start|debug|stop|restart|status|logs}"
         echo ""
         echo "Commands:"
-        echo "  start    - Start web server and camera daemon"
+        echo "  start    - Start web server, camera daemon, and go2rtc"
         echo "  debug    - Start web server in DEBUG mode (verbose logging)"
-        echo "  stop     - Stop camera daemon and web server"
-        echo "  restart  - Restart both services"
-        echo "  status   - Check status of both services"
+        echo "  stop     - Stop all services (go2rtc, camera daemon, web server)"
+        echo "  restart  - Restart all services"
+        echo "  status   - Check status of all services"
         echo "  logs     - Follow web server log file (Ctrl+C to exit)"
         echo ""
         echo "Examples:"
-        echo "  $0 start    - Start web server and camera daemon"
+        echo "  $0 start    - Start all services"
         echo "  $0 debug    - Start in debug mode"
-        echo "  $0 restart  - Restart both services"
-        echo "  $0 status   - Check status of both services"
+        echo "  $0 restart  - Restart all services"
+        echo "  $0 status   - Check status of all services"
         echo "  $0 logs     - View web server logs"
         echo ""
-        echo "Note: Camera daemon logs at /data/camera-daemon.log"
+        echo "Service logs:"
+        echo "  Web server:    /data/webserver.log"
+        echo "  Camera daemon: /data/camera-daemon.log"
+        echo "  go2rtc:        /data/go2rtc.log"
         exit 1
         ;;
 esac

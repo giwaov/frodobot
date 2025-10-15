@@ -1,6 +1,7 @@
 import { ViewManager } from './views/ViewManager';
 import { ThreeView } from './views/ThreeView';
 import { MapView } from './views/MapView';
+import { CameraView } from './views/CameraView/CameraView';
 import { PlotView } from './views/PlotView';
 import { LogView } from './views/LogView';
 import { CommsView } from './views/CommsView';
@@ -13,6 +14,7 @@ class Dashboard {
   private viewManager: ViewManager;
   private threeView: ThreeView;
   private mapView: MapView;
+  private cameraView: CameraView;
   private plotView: PlotView;
   private logView: LogView;
   private commsView: CommsView;
@@ -33,6 +35,11 @@ class Dashboard {
     const mapContainer = document.getElementById('mapView') as HTMLElement;
     this.mapView = new MapView(mapContainer);
     this.viewManager.registerView('map', this.mapView);
+
+    // Initialize camera view
+    const cameraContainer = document.getElementById('cameraView') as HTMLElement;
+    this.cameraView = new CameraView(cameraContainer);
+    this.viewManager.registerView('camera', this.cameraView);
 
     // Initialize plot view
     const plotContainer = document.getElementById('plotView') as HTMLElement;

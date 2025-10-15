@@ -18,10 +18,26 @@ CameraManager::CameraManager()
     memset(&config_, 0, sizeof(config_));
     memset(vi_chn_, 0, sizeof(vi_chn_));
     memset(venc_chn_, 0, sizeof(venc_chn_));
+
+    // Initialize H.265 codec data
+    for (int i = 0; i < 4; i++) {
+        h265_codec_data_[i].data = nullptr;
+        h265_codec_data_[i].length = 0;
+        h265_codec_data_[i].initialized = false;
+    }
 }
 
 CameraManager::~CameraManager() {
     stop();
+
+    // Free H.265 codec data
+    for (int i = 0; i < 4; i++) {
+        if (h265_codec_data_[i].data) {
+            free(h265_codec_data_[i].data);
+            h265_codec_data_[i].data = nullptr;
+        }
+    }
+
     if (ctx_) {
         free(ctx_);
         ctx_ = nullptr;
@@ -80,9 +96,14 @@ bool CameraManager::initialize(const SystemConfig& config, RtspManager* rtsp_mgr
         return false;
     }
 
+    // Set running flag BEFORE creating VENC channels
+    // (VENC creation starts the stream threads)
+    running_ = true;
+
     // Create VENC channels
     if (!createVENCChannels()) {
         fprintf(stderr, "Failed to create VENC channels\n");
+        running_ = false;
         destroyVIChannels();
         deinitMPP();
         deinitISP();
@@ -114,12 +135,11 @@ bool CameraManager::start() {
         return false;
     }
 
-    if (running_) {
-        fprintf(stderr, "CameraManager already running\n");
+    if (!running_) {
+        fprintf(stderr, "CameraManager not running (streams already started during init)\n");
         return false;
     }
 
-    running_ = true;
     printf("Camera manager started\n");
     return true;
 }
@@ -456,11 +476,56 @@ void* CameraManager::venc3StreamThread(void* arg) {
 void CameraManager::processStream(int channel_id, SAMPLE_VENC_CTX_S* venc_ctx) {
     printf("Stream thread %d started\n", channel_id);
     void* pData = nullptr;
+    const uint32_t MAX_CODEC_SIZE = 4096;  // Maximum size for codec data (VPS+SPS+PPS)
 
     while (!g_quit && running_) {
         // Get encoded frame from hardware encoder
         RK_S32 ret = SAMPLE_COMM_VENC_GetStream(venc_ctx, &pData);
         if (ret == RK_SUCCESS) {
+            // Check if this frame contains parameter set NAL units (VPS/SPS/PPS)
+            // These are typically in the first I-frame
+            if (!h265_codec_data_[channel_id].initialized) {
+                // Check each NAL unit in this frame
+                bool has_vps = false, has_sps = false, has_pps = false;
+
+                for (RK_U32 i = 0; i < venc_ctx->stFrame.pstPack->u32DataNum; i++) {
+                    H265E_NALU_TYPE_E nalu_type = venc_ctx->stFrame.pstPack->stPackInfo[i].u32PackType.enH265EType;
+
+                    if (nalu_type == H265E_NALU_VPS) has_vps = true;
+                    if (nalu_type == H265E_NALU_SPS) has_sps = true;
+                    if (nalu_type == H265E_NALU_PPS) has_pps = true;
+                }
+
+                // If this frame has all three parameter sets, capture the entire frame
+                if (has_vps && has_sps && has_pps) {
+                    uint32_t frame_len = venc_ctx->stFrame.pstPack->u32Len;
+
+                    if (frame_len < MAX_CODEC_SIZE) {
+                        h265_codec_data_[channel_id].data = (uint8_t*)malloc(frame_len);
+                        if (h265_codec_data_[channel_id].data) {
+                            memcpy(h265_codec_data_[channel_id].data, pData, frame_len);
+                            h265_codec_data_[channel_id].length = frame_len;
+                            h265_codec_data_[channel_id].initialized = true;
+
+                            printf("[Stream %d] Captured H.265 codec data (%u bytes, %u NAL units)\n",
+                                   channel_id, frame_len, venc_ctx->stFrame.pstPack->u32DataNum);
+
+                            // Update RTSP session with codec parameters
+                            rtsp_mgr_->lock();
+                            rtsp_session_handle session = rtsp_mgr_->getSession(channel_id);
+                            if (session) {
+                                rtsp_set_video(session, RTSP_CODEC_ID_VIDEO_H265,
+                                             h265_codec_data_[channel_id].data,
+                                             h265_codec_data_[channel_id].length);
+                                printf("[Stream %d] Updated RTSP session with H.265 codec parameters\n",
+                                       channel_id);
+                            }
+                            rtsp_mgr_->unlock();
+                        }
+                    }
+                }
+            }
+
             // Transmit frame via RTSP
             rtsp_mgr_->lock();
             rtsp_mgr_->transmitVideo(channel_id, (const uint8_t*)pData,

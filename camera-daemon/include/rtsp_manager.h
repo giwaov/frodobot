@@ -54,6 +54,9 @@ public:
     double getDataRate(int stream_id) const;  // Returns kbps
     int getClientCount(int stream_id) const;   // Returns number of connected RTSP clients
 
+    // Get RTSP session handle for a specific stream (for setting codec params)
+    rtsp_session_handle getSession(int stream_id) const;
+
 private:
     rtsp_demo_handle demo_handle_;
     rtsp_session_handle sessions_[4]; // 4 RTSP sessions for 4 streams
