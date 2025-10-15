@@ -1,10 +1,11 @@
 #!/bin/sh
-# Frodobot Web Server Control Script
+# Frodobot Web Server & Camera Daemon Control Script
 # Usage: webserver-ctl.sh {start|stop|restart|status|logs}
 
 WEBSERVER_BIN="/data/apps/webserver"
 PID_FILE="/data/apps/webserver.pid"
 LOG_FILE="/data/webserver.log"
+CAMERA_CTL="/data/apps/camera-daemon-ctl.sh"
 
 get_pid() {
     if [ -f "$PID_FILE" ]; then
@@ -94,6 +95,13 @@ start_webserver() {
         echo "Web server started successfully (PID: $(get_pid))"
         echo "Log: $LOG_FILE"
         echo "URL: http://$(hostname):3000"
+
+        # Start camera daemon if control script exists
+        if [ -x "$CAMERA_CTL" ]; then
+            echo ""
+            "$CAMERA_CTL" start
+        fi
+
         return 0
     else
         echo "Failed to start web server. Check logs:"
@@ -104,6 +112,12 @@ start_webserver() {
 }
 
 stop_webserver() {
+    # Stop camera daemon first if control script exists
+    if [ -x "$CAMERA_CTL" ]; then
+        "$CAMERA_CTL" stop
+        echo ""
+    fi
+
     if ! is_running; then
         echo "Web server is not running"
         rm -f "$PID_FILE"
@@ -155,10 +169,20 @@ status_webserver() {
         echo ""
         echo "Recent log entries:"
         tail -5 "$LOG_FILE" 2>/dev/null || echo "No logs available"
-
-        return 0
     else
         echo "Web server is not running"
+    fi
+
+    # Show camera daemon status if control script exists
+    if [ -x "$CAMERA_CTL" ]; then
+        echo ""
+        echo "=== Camera Daemon ==="
+        "$CAMERA_CTL" status
+    fi
+
+    if is_running; then
+        return 0
+    else
         return 1
     fi
 }
@@ -198,19 +222,21 @@ case "$1" in
         echo "Usage: $0 {start|debug|stop|restart|status|logs}"
         echo ""
         echo "Commands:"
-        echo "  start    - Start web server"
+        echo "  start    - Start web server and camera daemon"
         echo "  debug    - Start web server in DEBUG mode (verbose logging)"
-        echo "  stop     - Stop web server"
-        echo "  restart  - Restart web server"
-        echo "  status   - Check if web server is running"
-        echo "  logs     - Follow log file (Ctrl+C to exit)"
+        echo "  stop     - Stop camera daemon and web server"
+        echo "  restart  - Restart both services"
+        echo "  status   - Check status of both services"
+        echo "  logs     - Follow web server log file (Ctrl+C to exit)"
         echo ""
         echo "Examples:"
-        echo "  $0 start    - Start web server"
+        echo "  $0 start    - Start web server and camera daemon"
         echo "  $0 debug    - Start in debug mode"
-        echo "  $0 restart  - Restart web server"
-        echo "  $0 status   - Check status"
-        echo "  $0 logs     - View logs"
+        echo "  $0 restart  - Restart both services"
+        echo "  $0 status   - Check status of both services"
+        echo "  $0 logs     - View web server logs"
+        echo ""
+        echo "Note: Camera daemon logs at /data/camera-daemon.log"
         exit 1
         ;;
 esac

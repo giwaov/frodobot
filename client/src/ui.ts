@@ -62,6 +62,11 @@ export class DashboardUI {
       this.updateElement('rpm2', Math.round(rpms[2]).toString());
       this.updateElement('rpm3', Math.round(rpms[3]).toString());
     }
+
+    // Camera System
+    if (data.camera) {
+      this.updateCameraStatus(data.camera);
+    }
   }
 
   private updateBattery(battery: number, voltage: number, current: number, power: number): void {
@@ -299,6 +304,53 @@ export class DashboardUI {
       loggingInfo.innerHTML = `<span id="recordCount">${status.record_count.toLocaleString()}</span> records (${durationStr})`;
     } else if (loggingInfo && !status.active) {
       loggingInfo.innerHTML = `<span id="recordCount">0</span> records`;
+    }
+  }
+
+  public updateCameraStatus(camera: import('./types').CameraStatusSummary): void {
+    const daemonStatus = document.getElementById('cameraDaemonStatus');
+    const activeStreams = document.getElementById('cameraActiveStreams');
+    const clients = document.getElementById('cameraClients');
+    const dataRate = document.getElementById('cameraDataRate');
+
+    // Daemon status
+    if (daemonStatus) {
+      if (camera.daemon_running) {
+        daemonStatus.textContent = 'Online';
+        daemonStatus.style.color = '#4ade80';
+      } else {
+        daemonStatus.textContent = 'Offline';
+        daemonStatus.style.color = '#ef4444';
+      }
+    }
+
+    // Active streams
+    if (activeStreams) {
+      activeStreams.textContent = camera.active_streams.toString();
+    }
+
+    // Total clients
+    if (clients) {
+      clients.textContent = camera.total_clients.toString();
+    }
+
+    // Calculate total data rate (backend already filters out streams with no clients)
+    if (dataRate && camera.streams) {
+      let totalRate = 0;
+      camera.streams.forEach((stream) => {
+        if (stream.data_rate_kbps) {
+          totalRate += stream.data_rate_kbps;
+        }
+      });
+
+      // Format data rate
+      if (totalRate === 0) {
+        dataRate.textContent = '--';
+      } else if (totalRate < 1000) {
+        dataRate.textContent = `${totalRate.toFixed(0)} kbps`;
+      } else {
+        dataRate.textContent = `${(totalRate / 1000).toFixed(2)} Mbps`;
+      }
     }
   }
 

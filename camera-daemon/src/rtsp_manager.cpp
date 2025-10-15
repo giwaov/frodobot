@@ -6,12 +6,13 @@
 namespace frodo {
 
 RtspManager::RtspManager()
-    : demo_handle_(nullptr), initialized_(false), port_(0),
-      last_rate_calc_time_(0) {
+    : demo_handle_(nullptr), initialized_(false), port_(0) {
     memset(sessions_, 0, sizeof(sessions_));
     memset(bytes_sent_, 0, sizeof(bytes_sent_));
     memset(frames_sent_, 0, sizeof(frames_sent_));
+    memset(last_rate_calc_time_, 0, sizeof(last_rate_calc_time_));
     memset(last_bytes_sent_, 0, sizeof(last_bytes_sent_));
+    memset(last_data_rate_, 0, sizeof(last_data_rate_));
     pthread_mutex_init(&mutex_, nullptr);
 }
 
@@ -161,33 +162,43 @@ double RtspManager::getDataRate(int stream_id) const {
         return 0.0;
     }
 
+    // If no clients are connected, return 0 data rate
+    // (The encoder is still running, but we only report rate when actually streaming)
+    int clients = getClientCount(stream_id);
+    if (clients == 0) {
+        return 0.0;
+    }
+
     // Get current time in milliseconds
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     uint64_t current_time = ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 
     // Calculate rate over the last second
-    if (last_rate_calc_time_ == 0) {
+    if (last_rate_calc_time_[stream_id] == 0) {
         // First call, initialize
-        last_rate_calc_time_ = current_time;
+        last_rate_calc_time_[stream_id] = current_time;
         last_bytes_sent_[stream_id] = bytes_sent_[stream_id];
+        last_data_rate_[stream_id] = 0.0;
         return 0.0;
     }
 
-    uint64_t time_diff = current_time - last_rate_calc_time_;
+    uint64_t time_diff = current_time - last_rate_calc_time_[stream_id];
     if (time_diff < 1000) {
-        // Less than 1 second, use average since start
-        uint64_t total_bytes = bytes_sent_[stream_id];
-        return (total_bytes * 8.0) / time_diff;  // kbps
+        // Less than 1 second since last calculation, return cached rate
+        return last_data_rate_[stream_id];
     }
 
     // Calculate rate in kbps based on last update
     uint64_t bytes_diff = bytes_sent_[stream_id] - last_bytes_sent_[stream_id];
-    double rate_kbps = (bytes_diff * 8.0) / time_diff;  // Convert to kbps
+    // Rate = (bytes * 8 bits/byte) / (time_diff ms / 1000 ms/s) / 1000 bits/kbit
+    // Simplifies to: (bytes * 8) / time_diff
+    double rate_kbps = (bytes_diff * 8.0) / time_diff;
 
     // Update last values
-    last_rate_calc_time_ = current_time;
+    last_rate_calc_time_[stream_id] = current_time;
     last_bytes_sent_[stream_id] = bytes_sent_[stream_id];
+    last_data_rate_[stream_id] = rate_kbps;
 
     return rate_kbps;
 }

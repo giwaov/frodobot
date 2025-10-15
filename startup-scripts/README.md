@@ -16,6 +16,7 @@ Boot → /etc/init.d/S99_auto_reboot
        executes /data/apps/webserver-ctl.sh start
          ↓
        Web server running on port 3000
+       Camera daemon running on port 554
 ```
 
 ### 1. System Init Scripts (`/etc/init.d/`)
@@ -38,7 +39,7 @@ This script is sourced by `/etc/init.d/S99_auto_reboot` at the end of the boot s
 
 **What it does**:
 - Loads mode configuration from `/data/config/server-mode.conf`
-- If `MODE=direct`: Calls `/data/apps/webserver-ctl.sh start`
+- If `MODE=direct`: Calls `/data/apps/webserver-ctl.sh start` (starts both webserver and camera daemon)
 - If `MODE=frodobot`: Leaves original frodobot services running
 
 ### 3. Server Mode Configuration
@@ -73,11 +74,11 @@ This is the main control script that manages the web server lifecycle.
 
 **Commands**:
 ```bash
-/data/apps/webserver-ctl.sh start    # Start web server
-/data/apps/webserver-ctl.sh stop     # Stop web server
-/data/apps/webserver-ctl.sh restart  # Restart web server
-/data/apps/webserver-ctl.sh status   # Check server status
-/data/apps/webserver-ctl.sh logs     # Follow log file
+/data/apps/webserver-ctl.sh start    # Start web server and camera daemon
+/data/apps/webserver-ctl.sh stop     # Stop both services
+/data/apps/webserver-ctl.sh restart  # Restart both services
+/data/apps/webserver-ctl.sh status   # Check status of both services
+/data/apps/webserver-ctl.sh logs     # Follow web server log file
 /data/apps/webserver-ctl.sh debug    # Start in debug mode
 ```
 
@@ -90,6 +91,9 @@ This is the main control script that manages the web server lifecycle.
 4. Starts `/data/apps/webserver` in background
 5. Creates PID file at `/data/apps/webserver.pid`
 6. Logs to `/data/webserver.log`
+7. Starts camera daemon via `/data/apps/camera-daemon-ctl.sh start`
+   - RTSP streams available on port 554
+   - Logs to `/data/camera-daemon.log`
 
 ## Network Interface Management
 
@@ -152,41 +156,54 @@ Original frodobot services will run on port 80.
 
 ## Manual Control
 
-### Start Web Server Manually
+### Start Both Services Manually
 
 ```bash
 adb shell "/data/apps/webserver-ctl.sh start"
+# Starts web server and camera daemon
 ```
 
-### Stop Web Server
+### Stop Both Services
 
 ```bash
 adb shell "/data/apps/webserver-ctl.sh stop"
+# Stops camera daemon and web server
 ```
 
-### Restart Web Server
+### Restart Both Services
 
 ```bash
 adb shell "/data/apps/webserver-ctl.sh restart"
+# Restarts both services
 ```
 
 ### Check Status
 
 ```bash
 adb shell "/data/apps/webserver-ctl.sh status"
+# Shows status of web server and camera daemon
 ```
 
 ### View Logs
 
 ```bash
+# Web server logs
 adb shell "/data/apps/webserver-ctl.sh logs"
+# Press Ctrl+C to exit
+
+# Camera daemon logs
+adb shell "/data/apps/camera-daemon-ctl.sh logs"
 # Press Ctrl+C to exit
 ```
 
 ### View Recent Logs
 
 ```bash
+# Web server
 adb shell "tail -50 /data/webserver.log"
+
+# Camera daemon
+adb shell "tail -50 /data/camera-daemon.log"
 ```
 
 ## Troubleshooting
@@ -318,7 +335,10 @@ Typical boot sequence timing:
 - **10-20s**: Init scripts (S48-S95)
 - **20-25s**: S99_auto_reboot runs power_lost_test.sh
 - **25-30s**: Web server starts, initializes hardware
-- **30s+**: Web server ready at http://<ip>:3000
+- **30-35s**: Camera daemon starts, initializes RTSP streams
+- **35s+**: Both services ready
+  - Web server: http://<ip>:3000
+  - RTSP streams: rtsp://<ip>:554/live/[0-3]
 
 ## Related Documentation
 
@@ -328,5 +348,6 @@ Typical boot sequence timing:
 
 ## Version History
 
+- **2025-10-15**: Updated webserver-ctl.sh to also manage camera daemon (start/stop/restart/status)
 - **2025-10-13**: Updated to use webserver-ctl.sh for proper network manager disabling
 - **2025-06**: Initial custom startup implementation

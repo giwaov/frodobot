@@ -80,6 +80,8 @@ type SensorData struct {
 	WiFi WiFiStatus `json:"wifi"` // WiFi client connection status
 	// LTE modem status
 	LTE LTEStatus `json:"lte"` // LTE modem connection status
+	// Camera system status
+	Camera CameraStatusSummary `json:"camera"` // Camera daemon and stream status
 }
 
 // Stats tracking

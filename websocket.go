@@ -141,6 +141,9 @@ func getSensorData() (*SensorData, error) {
 	// Add LTE modem status
 	data.LTE = GetCurrentLTEStatus()
 
+	// Add camera system status
+	data.Camera = GetCameraStatusSummary()
+
 	return data, nil
 }
 

@@ -68,6 +68,7 @@ export interface SensorData {
   network: Record<string, NetworkInterfaceStats>;
   wifi: WiFiStatus;
   lte: LTEStatus;
+  camera: CameraStatusSummary;
 }
 
 export interface RTKStatus {
@@ -175,6 +176,27 @@ export interface LTEConfigResponse {
   config?: LTEConfig;
   message?: string;
   error?: string;
+}
+
+export interface CameraStreamStatus {
+  id: number;
+  url: string;
+  active: boolean;
+  width: number;
+  height: number;
+  fps: number;
+  bitrate_kbps: number;
+  data_rate_kbps?: number;
+  frames_sent?: number;
+  bytes_sent?: number;
+  clients?: number;
+}
+
+export interface CameraStatusSummary {
+  daemon_running: boolean;
+  active_streams: number;
+  total_clients: number;
+  streams?: CameraStreamStatus[];
 }
 
 export const FixQualityNames: Record<number, string> = {

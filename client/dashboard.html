@@ -119,6 +119,31 @@
                     </div>
                 </div>
             </div>
+
+            <div class="stat-card" id="cameraStatusCard">
+                <div class="stat-label">Camera System</div>
+                <div style="font-size: 12px; color: #e0e0e0; margin-top: 8px;">
+                    <div style="margin-bottom: 4px;">
+                        <span style="color: #a0a0a0;">Daemon:</span>
+                        <span id="cameraDaemonStatus" style="color: #ef4444;">Offline</span>
+                    </div>
+                    <div style="margin-bottom: 4px;">
+                        <span style="color: #a0a0a0;">Active Streams:</span>
+                        <span id="cameraActiveStreams">--</span> / 4
+                    </div>
+                    <div style="margin-bottom: 4px;">
+                        <span style="color: #a0a0a0;">Clients:</span>
+                        <span id="cameraClients">--</span>
+                    </div>
+                    <div style="margin-bottom: 4px;">
+                        <span style="color: #a0a0a0;">Data Rate:</span>
+                        <span id="cameraDataRate">--</span>
+                    </div>
+                </div>
+                <div style="margin-top: 10px;">
+                    <button class="motor-btn" id="cameraRestart" style="width: 100%; padding: 8px;">Restart Daemon</button>
+                </div>
+            </div>
         </div>
 
         <div class="main-view">

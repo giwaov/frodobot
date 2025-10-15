@@ -96,11 +96,13 @@ update-client: build-client
 	adb push static/scichart2d.wasm /data/apps/static/scichart2d.wasm
 	@echo "✓ Client update complete - refresh browser to see changes"
 
-# Restart the web server
+# Restart the web server and camera daemon
 restart:
 	@echo "Restarting web server on $(DEVICE_IP)..."
 	adb connect $(DEVICE_IP)
 	adb shell "/data/apps/webserver-ctl.sh restart"
+	@echo "Restarting camera daemon on $(DEVICE_IP)..."
+	adb shell "/data/apps/camera-daemon-ctl.sh restart"
 
 # Restart the camera daemon
 restart-camera:
@@ -202,7 +204,7 @@ help:
 	@echo "  build-client     - Build client from TypeScript (client/)"
 	@echo "  deploy           - Build and deploy webserver to device"
 	@echo "  update-client    - Build and deploy only client files (faster)"
-	@echo "  restart          - Restart web server on device"
+	@echo "  restart          - Restart web server and camera daemon on device"
 	@echo "  logs             - View web server logs (snapshot)"
 	@echo "  tail             - Follow web server logs in real-time"
 	@echo "  status           - Check if webserver is running"

@@ -4,9 +4,18 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"os/exec"
 
 	"frodobot-server/camera"
 )
+
+// CameraStatusSummary represents a summary of camera system status
+type CameraStatusSummary struct {
+	DaemonRunning bool                     `json:"daemon_running"`
+	ActiveStreams int                      `json:"active_streams"`
+	TotalClients  int                      `json:"total_clients"`
+	Streams       []camera.StreamStatus    `json:"streams,omitempty"`
+}
 
 // Global camera manager instance
 var cameraManager *camera.Manager
@@ -135,22 +144,46 @@ func handleCameraControl(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch req.Action {
+	case "restart":
+		// Restart the camera daemon by executing the control script
+		log.Println("Attempting to restart camera daemon...")
+
+		// Execute restart command in background (async)
+		cmd := exec.Command("/data/apps/camera-daemon-ctl.sh", "restart")
+		if err := cmd.Start(); err != nil {
+			log.Printf("Failed to start camera daemon restart: %v", err)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"success": false,
+				"error":   "Failed to execute restart command: " + err.Error(),
+			})
+			return
+		}
+
+		// Don't wait for command to complete, return immediately
+		log.Println("Camera daemon restart initiated")
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"success": true,
+			"message": "Camera daemon restart initiated",
+		})
+
 	case "shutdown":
 		// Shutdown the camera daemon
 		if err := cameraManager.GetClient().Shutdown(); err != nil {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusInternalServerError)
 			json.NewEncoder(w).Encode(map[string]interface{}{
-				"status":  "error",
-				"message": "Failed to shutdown camera daemon",
-				"error":   err.Error(),
+				"success": false,
+				"error":   "Failed to shutdown camera daemon: " + err.Error(),
 			})
 			return
 		}
 
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]interface{}{
-			"status":  "ok",
+			"success": true,
 			"message": "Camera daemon shutdown initiated",
 		})
 
@@ -158,19 +191,23 @@ func handleCameraControl(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]interface{}{
-			"status":  "error",
-			"message": "Unknown action: " + req.Action,
+			"success": false,
+			"error":   "Unknown action: " + req.Action,
 		})
 	}
 }
 
 // GetCameraStatusSummary returns a brief camera status summary for the main status endpoint
-func GetCameraStatusSummary() map[string]interface{}{
+func GetCameraStatusSummary() CameraStatusSummary {
+	// Default response when camera not available
+	defaultResponse := CameraStatusSummary{
+		DaemonRunning: false,
+		ActiveStreams: 0,
+		TotalClients:  0,
+	}
+
 	if cameraManager == nil {
-		return map[string]interface{}{
-			"status":  "not_initialized",
-			"message": "Camera manager not initialized",
-		}
+		return defaultResponse
 	}
 
 	client := cameraManager.GetClient()
@@ -178,44 +215,36 @@ func GetCameraStatusSummary() map[string]interface{}{
 	// Try to connect if not connected
 	if !client.IsConnected() {
 		if err := client.Connect(); err != nil {
-			return map[string]interface{}{
-				"status":  "disconnected",
-				"message": "Cannot connect to camera daemon",
-			}
+			return defaultResponse
 		}
 	}
 
 	// Get status directly via client
 	status, err := client.GetStatus()
 	if err != nil {
-		return map[string]interface{}{
-			"status":  "error",
-			"message": err.Error(),
-		}
+		return defaultResponse
 	}
 
-	// Calculate total data rate across all streams
-	totalDataRate := 0.0
+	// Count active streams
 	activeStreams := 0
-	totalFrames := uint64(0)
-	totalBytes := uint64(0)
-
 	for _, stream := range status.Streams {
 		if stream.Active {
 			activeStreams++
-			totalDataRate += stream.DataRateKbps
-			totalFrames += stream.FramesSent
-			totalBytes += stream.BytesSent
 		}
 	}
 
-	return map[string]interface{}{
-		"status":               "ok",
-		"running":              status.Running,
-		"active_streams":       activeStreams,
-		"total_streams":        len(status.Streams),
-		"total_data_rate_kbps": totalDataRate,
-		"total_frames_sent":    totalFrames,
-		"total_bytes_sent":     totalBytes,
+	// Get total clients from first stream only
+	// All streams share port 554, so getClientCount() returns the same total for all streams
+	// We only need to use one stream's count to avoid duplicating the same clients
+	totalClients := 0
+	if len(status.Streams) > 0 {
+		totalClients = status.Streams[0].Clients
+	}
+
+	return CameraStatusSummary{
+		DaemonRunning: status.Running,
+		ActiveStreams: activeStreams,
+		TotalClients:  totalClients,
+		Streams:       status.Streams,
 	}
 }

@@ -64,8 +64,9 @@ private:
     // Stream statistics
     mutable uint64_t bytes_sent_[4];
     mutable uint64_t frames_sent_[4];
-    mutable uint64_t last_rate_calc_time_;
+    mutable uint64_t last_rate_calc_time_[4];  // Per-stream rate calculation time
     mutable uint64_t last_bytes_sent_[4];
+    mutable double last_data_rate_[4];          // Cached data rate in kbps
 };
 
 } // namespace frodo

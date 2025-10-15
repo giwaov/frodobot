@@ -93,6 +93,9 @@ class Dashboard {
     // Start logging status updates
     this.updateLoggingStatus();
     setInterval(() => this.updateLoggingStatus(), 1000); // Update every second
+
+    // Setup camera controls
+    this.setupCameraControls();
   }
 
   private setupViewTabs(): void {
@@ -458,6 +461,33 @@ class Dashboard {
       }
     } catch (error) {
       console.error('Failed to fetch logging status:', error);
+    }
+  }
+
+  private setupCameraControls(): void {
+    const restartBtn = document.getElementById('cameraRestart');
+    if (restartBtn) {
+      restartBtn.addEventListener('click', async () => {
+        try {
+          const response = await fetch('/api/camera/control', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'restart' }),
+          });
+
+          const data = await response.json();
+          if (data.success) {
+            console.log('Camera daemon restart initiated');
+            alert('Camera daemon restart initiated. Streams will restart in a few seconds.');
+          } else {
+            console.error('Failed to restart camera daemon:', data.error);
+            alert(`Failed to restart camera daemon: ${data.error || 'Unknown error'}`);
+          }
+        } catch (error) {
+          console.error('Error restarting camera daemon:', error);
+          alert('Error restarting camera daemon');
+        }
+      });
     }
   }
 }
