@@ -28,7 +28,7 @@ GIT_HASH := $(shell git rev-parse --short HEAD 2>/dev/null || echo "no-git")
 # Build flags
 LDFLAGS := -X 'main.Version=$(VERSION)' -X 'main.BuildTime=$(BUILD_TIME)' -X 'main.GitHash=$(GIT_HASH)'
 
-.PHONY: all build build-client build-camera deploy deploy-camera deploy-go2rtc update-client update-camera restart restart-camera logs logs-camera tail tail-camera status status-camera stop stop-camera clean clean-camera help start update
+.PHONY: all build build-client build-camera deploy deploy-camera deploy-go2rtc update-client update-camera restart restart-camera logs logs-camera tail tail-camera status status-camera stop stop-camera clean clean-camera help start update reset
 
 # Default target - build both webserver and camera
 all: build build-camera
@@ -192,6 +192,18 @@ stop-camera:
 	adb connect $(DEVICE_IP)
 	adb shell "/data/apps/camera-daemon-ctl.sh stop"
 
+# Reset ADB connection (useful when ADB gets stuck)
+reset:
+	@echo "Resetting ADB connection..."
+	adb kill-server
+	@sleep 2
+	@echo "Starting ADB server..."
+	adb start-server
+	@sleep 2
+	@echo "Connecting to device at $(DEVICE_IP)..."
+	adb connect $(DEVICE_IP)
+	@echo "✓ ADB reset complete"
+
 # Clean local build files
 clean:
 	@echo "Cleaning build files..."
@@ -244,6 +256,7 @@ help:
 	@echo "  clean-camera     - Remove camera build files"
 	@echo ""
 	@echo "=== Other Targets ==="
+	@echo "  reset            - Reset ADB connection (useful when ADB gets stuck)"
 	@echo "  test-local       - Run webserver locally on Mac"
 	@echo "  help             - Show this help"
 	@echo ""
@@ -254,6 +267,7 @@ help:
 	@echo "  make update              - Deploy and restart everything"
 	@echo "  make update-camera       - Quick camera update (build + deploy + restart)"
 	@echo "  make update-client       - Update only HTML/CSS/JS (no restart needed)"
+	@echo "  make reset               - Reset ADB connection"
 	@echo "  make status              - Check webserver status"
 	@echo "  make status-camera       - Check camera daemon status"
 	@echo "  make tail-camera         - Follow camera logs in real-time"

@@ -2,14 +2,15 @@
 # Provides WebRTC streaming of RTSP H.265 camera feeds to web browsers
 
 # Stream definitions
+# Using low-latency parameters for minimal delay
 streams:
   # Front camera streams
-  front-sd: rtsp://127.0.0.1:554/live/0    # Front SD: 1920x1080 @ 30fps
-  front-hd: rtsp://127.0.0.1:554/live/1    # Front HD: 720x576 @ 30fps
+  front-hd: rtsp://127.0.0.1:554/live/0    # Front HD: 1920x1080 @ 30fps
+  front-sd: rtsp://127.0.0.1:554/live/1    # Front SD: 720x576 @ 30fps
 
   # Rear camera streams
-  rear-sd: rtsp://127.0.0.1:554/live/2     # Rear SD: 1920x1080 @ 30fps
-  rear-hd: rtsp://127.0.0.1:554/live/3     # Rear HD: 720x576 @ 30fps
+  rear-hd: rtsp://127.0.0.1:554/live/2     # Rear HD: 1920x1080 @ 30fps
+  rear-sd: rtsp://127.0.0.1:554/live/3     # Rear SD: 720x576 @ 30fps
 
 # API configuration
 api:

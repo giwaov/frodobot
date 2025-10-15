@@ -11,10 +11,10 @@ export class CameraView implements View {
   private selectedCamera: 'front' | 'rear' = 'front';
   private selectedQuality: 'hd' | 'sd' = 'sd';
   private rtspUrls: { [key: string]: string} = {
-    'front-hd': 'rtsp://localhost:554/live/1',
-    'front-sd': 'rtsp://localhost:554/live/0',
-    'rear-hd': 'rtsp://localhost:554/live/3',
-    'rear-sd': 'rtsp://localhost:554/live/2',
+    'front-hd': 'rtsp://localhost:554/live/0',
+    'front-sd': 'rtsp://localhost:554/live/1',
+    'rear-hd': 'rtsp://localhost:554/live/2',
+    'rear-sd': 'rtsp://localhost:554/live/3',
   };
   private webrtcStreams: { [key: string]: string } = {
     'front-hd': 'front-hd',
@@ -93,14 +93,16 @@ export class CameraView implements View {
           </div>
         </div>
 
-        <!-- WebRTC Video Player -->
+        <!-- MSE Video Player (lower latency than WebRTC) -->
         <div style="flex: 1; overflow: hidden; display: flex; align-items: center; justify-content: center; background: #000;">
-          <iframe
-            id="webrtc-player"
-            style="width: 100%; height: 100%; border: none;"
-            allow="camera; microphone; autoplay"
-            src="">
-          </iframe>
+          <video
+            id="mse-player"
+            style="width: 100%; height: 100%; object-fit: contain;"
+            autoplay
+            muted
+            playsinline
+            controls>
+          </video>
         </div>
       </div>
     `;
@@ -226,12 +228,16 @@ export class CameraView implements View {
       `;
     }
 
-    // Update WebRTC player iframe
-    const iframe = this.container.querySelector('#webrtc-player') as HTMLIFrameElement;
-    if (iframe) {
-      // Use go2rtc's stream.html player
-      const go2rtcUrl = `http://${window.location.hostname}:1984/stream.html?src=${webrtcStream}`;
-      iframe.src = go2rtcUrl;
+    // Update MSE player (using go2rtc's MSE endpoint for lower latency)
+    const video = this.container.querySelector('#mse-player') as HTMLVideoElement;
+    if (video) {
+      // Use go2rtc's MSE endpoint - provides lower latency than WebRTC for local streams
+      const mseUrl = `http://${window.location.hostname}:1984/api/stream.mp4?src=${webrtcStream}`;
+      video.src = mseUrl;
+      video.load();
+      video.play().catch(err => {
+        console.warn('Autoplay prevented, user interaction may be required:', err);
+      });
     }
   }
 
