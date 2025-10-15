@@ -14,15 +14,16 @@ fi
 echo "Server mode: $MODE"
 
 if [ "$MODE" = "direct" ]; then
-    echo "Starting in DIRECT mode - using webserver-ctl.sh..."
-    
+    echo "Starting in DIRECT mode - using webserver-ctl.sh with monitoring..."
+
     # Use the control script which handles everything properly:
     # - Stops frodobot services
     # - Disables network manager
     # - Rotates logs
     # - Manages PID file
-    /data/apps/webserver-ctl.sh start
-    
+    # - Monitors services and auto-restarts on crash
+    /data/apps/webserver-ctl.sh start --monitor &
+
 else
     echo "Starting in FRODOBOT mode - original services running"
     # Frodobot services already started by init scripts

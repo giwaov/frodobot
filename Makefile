@@ -116,13 +116,11 @@ update-client: build-client
 	adb push static/scichart2d.wasm /data/apps/static/scichart2d.wasm
 	@echo "✓ Client update complete - refresh browser to see changes"
 
-# Restart the web server and camera daemon
+# Restart all services (webserver, camera daemon, go2rtc)
 restart:
-	@echo "Restarting web server on $(DEVICE_IP)..."
+	@echo "Restarting all services on $(DEVICE_IP)..."
 	adb connect $(DEVICE_IP)
 	adb shell "/data/apps/webserver-ctl.sh restart"
-	@echo "Restarting camera daemon on $(DEVICE_IP)..."
-	adb shell "/data/apps/camera-daemon-ctl.sh restart"
 
 # Restart the camera daemon
 restart-camera:
@@ -131,7 +129,7 @@ restart-camera:
 	adb shell "/data/apps/camera-daemon-ctl.sh restart"
 
 # Deploy and restart in one step (recommended) - includes camera and go2rtc
-update: deploy deploy-camera deploy-go2rtc restart restart-camera
+update: deploy deploy-camera deploy-go2rtc restart
 	@echo "✓ Update complete - webserver at http://$(DEVICE_IP):3000"
 	@echo "✓ Camera streams at rtsp://$(DEVICE_IP):554/live/[0-3]"
 	@echo "✓ WebRTC streams at http://$(DEVICE_IP):1984"
@@ -229,7 +227,7 @@ help:
 	@echo ""
 	@echo "=== Main Targets ==="
 	@echo "  all              - Build webserver and camera daemon"
-	@echo "  update           - Deploy and restart everything (webserver + camera)"
+	@echo "  update           - Deploy and restart all services (webserver, camera, go2rtc)"
 	@echo "  start            - Deploy and start web server"
 	@echo ""
 	@echo "=== Web Server Targets ==="
@@ -237,7 +235,7 @@ help:
 	@echo "  build-client     - Build client from TypeScript (client/)"
 	@echo "  deploy           - Build and deploy webserver to device"
 	@echo "  update-client    - Build and deploy only client files (faster)"
-	@echo "  restart          - Restart web server and camera daemon on device"
+	@echo "  restart          - Restart all services (webserver, camera, go2rtc)"
 	@echo "  logs             - View web server logs (snapshot)"
 	@echo "  tail             - Follow web server logs in real-time"
 	@echo "  status           - Check if webserver is running"

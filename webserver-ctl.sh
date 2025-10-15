@@ -1,12 +1,13 @@
 #!/bin/sh
 # Frodobot Web Server, Camera Daemon & go2rtc Control Script
-# Usage: webserver-ctl.sh {start|stop|restart|status|logs}
+# Usage: webserver-ctl.sh {start|stop|restart|status|logs|monitor}
 
 WEBSERVER_BIN="/data/apps/webserver"
 PID_FILE="/data/apps/webserver.pid"
 LOG_FILE="/data/webserver.log"
 CAMERA_CTL="/data/apps/camera-daemon-ctl.sh"
 GO2RTC_CTL="/data/apps/go2rtc-ctl.sh"
+MONITOR_LOG="/data/webserver-monitor.log"
 
 get_pid() {
     if [ -f "$PID_FILE" ]; then
@@ -216,10 +217,134 @@ show_logs() {
     fi
 }
 
+# Monitor function - watches services and restarts them if they crash
+monitor_services() {
+    echo "Starting service monitor..."
+    echo "Press Ctrl+C to stop monitoring"
+    echo "Monitor log: $MONITOR_LOG"
+    echo ""
+
+    # Log function with timestamp
+    log_monitor() {
+        echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" | tee -a "$MONITOR_LOG"
+    }
+
+    # Trap SIGINT and SIGTERM for clean exit
+    trap 'log_monitor "Monitor stopped by user"; exit 0' INT TERM
+
+    log_monitor "Service monitor started"
+
+    # Track consecutive failures to prevent restart loops
+    WEBSERVER_FAILURES=0
+    CAMERA_FAILURES=0
+    GO2RTC_FAILURES=0
+    MAX_FAILURES=5
+
+    while true; do
+        RESTART_NEEDED=0
+
+        # Check webserver
+        if ! is_running; then
+            WEBSERVER_FAILURES=$((WEBSERVER_FAILURES + 1))
+
+            if [ "$WEBSERVER_FAILURES" -le "$MAX_FAILURES" ]; then
+                log_monitor "CRASH DETECTED: Web server not running (failure $WEBSERVER_FAILURES/$MAX_FAILURES)"
+                log_monitor "Restarting web server..."
+
+                start_webserver >> "$MONITOR_LOG" 2>&1
+
+                if is_running; then
+                    log_monitor "Web server restarted successfully"
+                    WEBSERVER_FAILURES=0
+                else
+                    log_monitor "ERROR: Failed to restart web server"
+                fi
+            else
+                log_monitor "CRITICAL: Web server failed $MAX_FAILURES times, giving up"
+                log_monitor "Manual intervention required - monitor stopping"
+                exit 1
+            fi
+        else
+            # Reset failure counter if running
+            if [ "$WEBSERVER_FAILURES" -gt 0 ]; then
+                WEBSERVER_FAILURES=0
+            fi
+        fi
+
+        # Check camera daemon if control script exists
+        if [ -x "$CAMERA_CTL" ]; then
+            if ! "$CAMERA_CTL" status > /dev/null 2>&1; then
+                CAMERA_FAILURES=$((CAMERA_FAILURES + 1))
+
+                if [ "$CAMERA_FAILURES" -le "$MAX_FAILURES" ]; then
+                    log_monitor "CRASH DETECTED: Camera daemon not running (failure $CAMERA_FAILURES/$MAX_FAILURES)"
+                    log_monitor "Restarting camera daemon..."
+
+                    "$CAMERA_CTL" start >> "$MONITOR_LOG" 2>&1
+
+                    if "$CAMERA_CTL" status > /dev/null 2>&1; then
+                        log_monitor "Camera daemon restarted successfully"
+                        CAMERA_FAILURES=0
+                    else
+                        log_monitor "ERROR: Failed to restart camera daemon"
+                    fi
+                else
+                    log_monitor "CRITICAL: Camera daemon failed $MAX_FAILURES times, giving up"
+                fi
+            else
+                if [ "$CAMERA_FAILURES" -gt 0 ]; then
+                    CAMERA_FAILURES=0
+                fi
+            fi
+        fi
+
+        # Check go2rtc if control script exists
+        if [ -x "$GO2RTC_CTL" ]; then
+            if ! "$GO2RTC_CTL" status > /dev/null 2>&1; then
+                GO2RTC_FAILURES=$((GO2RTC_FAILURES + 1))
+
+                if [ "$GO2RTC_FAILURES" -le "$MAX_FAILURES" ]; then
+                    log_monitor "CRASH DETECTED: go2rtc not running (failure $GO2RTC_FAILURES/$MAX_FAILURES)"
+                    log_monitor "Restarting go2rtc..."
+
+                    "$GO2RTC_CTL" start >> "$MONITOR_LOG" 2>&1
+
+                    if "$GO2RTC_CTL" status > /dev/null 2>&1; then
+                        log_monitor "go2rtc restarted successfully"
+                        GO2RTC_FAILURES=0
+                    else
+                        log_monitor "ERROR: Failed to restart go2rtc"
+                    fi
+                else
+                    log_monitor "CRITICAL: go2rtc failed $MAX_FAILURES times, giving up"
+                fi
+            else
+                if [ "$GO2RTC_FAILURES" -gt 0 ]; then
+                    GO2RTC_FAILURES=0
+                fi
+            fi
+        fi
+
+        # Check every 10 seconds
+        sleep 10
+    done
+}
+
 # Main command handling
 case "$1" in
     start)
-        start_webserver
+        if [ "$2" = "--monitor" ]; then
+            start_webserver
+            if [ $? -eq 0 ]; then
+                sleep 2
+                monitor_services
+            else
+                echo "Failed to start services, not starting monitor"
+                exit 1
+            fi
+        else
+            start_webserver
+        fi
         ;;
     debug)
         start_webserver debug
@@ -238,28 +363,38 @@ case "$1" in
     logs)
         show_logs
         ;;
+    monitor)
+        # Start monitor without restarting services
+        echo "Monitoring existing services..."
+        monitor_services
+        ;;
     *)
-        echo "Usage: $0 {start|debug|stop|restart|status|logs}"
+        echo "Usage: $0 {start|debug|stop|restart|status|logs|monitor}"
         echo ""
         echo "Commands:"
-        echo "  start    - Start web server, camera daemon, and go2rtc"
-        echo "  debug    - Start web server in DEBUG mode (verbose logging)"
-        echo "  stop     - Stop all services (go2rtc, camera daemon, web server)"
-        echo "  restart  - Restart all services"
-        echo "  status   - Check status of all services"
-        echo "  logs     - Follow web server log file (Ctrl+C to exit)"
+        echo "  start           - Start web server, camera daemon, and go2rtc"
+        echo "  start --monitor - Start services and monitor for crashes (auto-restart)"
+        echo "  debug           - Start web server in DEBUG mode (verbose logging)"
+        echo "  stop            - Stop all services (go2rtc, camera daemon, web server)"
+        echo "  restart         - Restart all services"
+        echo "  status          - Check status of all services"
+        echo "  logs            - Follow web server log file (Ctrl+C to exit)"
+        echo "  monitor         - Monitor existing services and restart on crash"
         echo ""
         echo "Examples:"
-        echo "  $0 start    - Start all services"
-        echo "  $0 debug    - Start in debug mode"
-        echo "  $0 restart  - Restart all services"
-        echo "  $0 status   - Check status of all services"
-        echo "  $0 logs     - View web server logs"
+        echo "  $0 start           - Start all services"
+        echo "  $0 start --monitor - Start services with automatic crash recovery"
+        echo "  $0 debug           - Start in debug mode"
+        echo "  $0 restart         - Restart all services"
+        echo "  $0 status          - Check status of all services"
+        echo "  $0 logs            - View web server logs"
+        echo "  $0 monitor         - Monitor running services for crashes"
         echo ""
         echo "Service logs:"
         echo "  Web server:    /data/webserver.log"
         echo "  Camera daemon: /data/camera-daemon.log"
         echo "  go2rtc:        /data/go2rtc.log"
+        echo "  Monitor:       /data/webserver-monitor.log"
         exit 1
         ;;
 esac

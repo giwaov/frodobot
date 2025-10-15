@@ -13,10 +13,12 @@ Boot → /etc/init.d/S99_auto_reboot
          ↓
        reads /data/config/server-mode.conf
          ↓
-       executes /data/apps/webserver-ctl.sh start
+       executes /data/apps/webserver-ctl.sh start --monitor
          ↓
        Web server running on port 3000
        Camera daemon running on port 554
+       go2rtc running on port 1984
+       Monitor watching for crashes (auto-restart)
 ```
 
 ### 1. System Init Scripts (`/etc/init.d/`)
@@ -39,7 +41,7 @@ This script is sourced by `/etc/init.d/S99_auto_reboot` at the end of the boot s
 
 **What it does**:
 - Loads mode configuration from `/data/config/server-mode.conf`
-- If `MODE=direct`: Calls `/data/apps/webserver-ctl.sh start` (starts both webserver and camera daemon)
+- If `MODE=direct`: Calls `/data/apps/webserver-ctl.sh start --monitor` (starts webserver, camera daemon, go2rtc, and monitoring)
 - If `MODE=frodobot`: Leaves original frodobot services running
 
 ### 3. Server Mode Configuration
@@ -74,12 +76,14 @@ This is the main control script that manages the web server lifecycle.
 
 **Commands**:
 ```bash
-/data/apps/webserver-ctl.sh start    # Start web server and camera daemon
-/data/apps/webserver-ctl.sh stop     # Stop both services
-/data/apps/webserver-ctl.sh restart  # Restart both services
-/data/apps/webserver-ctl.sh status   # Check status of both services
-/data/apps/webserver-ctl.sh logs     # Follow web server log file
-/data/apps/webserver-ctl.sh debug    # Start in debug mode
+/data/apps/webserver-ctl.sh start           # Start web server, camera daemon, and go2rtc
+/data/apps/webserver-ctl.sh start --monitor # Start services with automatic crash recovery
+/data/apps/webserver-ctl.sh stop            # Stop all services
+/data/apps/webserver-ctl.sh restart         # Restart all services
+/data/apps/webserver-ctl.sh status          # Check status of all services
+/data/apps/webserver-ctl.sh logs            # Follow web server log file
+/data/apps/webserver-ctl.sh debug           # Start in debug mode
+/data/apps/webserver-ctl.sh monitor         # Monitor running services and auto-restart on crash
 ```
 
 **What it does on startup**:
@@ -94,6 +98,13 @@ This is the main control script that manages the web server lifecycle.
 7. Starts camera daemon via `/data/apps/camera-daemon-ctl.sh start`
    - RTSP streams available on port 554
    - Logs to `/data/camera-daemon.log`
+8. Starts go2rtc via `/data/apps/go2rtc-ctl.sh start`
+   - WebRTC streaming available on port 1984
+   - Logs to `/data/go2rtc.log`
+9. **When started with `--monitor`**: Monitors all services and automatically restarts them on crash
+   - Checks every 10 seconds for crashed processes
+   - Logs crashes and restarts to `/data/webserver-monitor.log`
+   - Prevents restart loops (max 5 consecutive failures per service)
 
 ## Network Interface Management
 
@@ -131,6 +142,9 @@ The Linux routing table automatically handles priority, so you have redundant ac
 - `/data/apps/webserver-ctl.sh` - Control script
 - `/data/apps/webserver.pid` - Process ID file
 - `/data/webserver.log` - Server logs
+- `/data/webserver-monitor.log` - Service monitor logs (crash detection and restarts)
+- `/data/camera-daemon.log` - Camera daemon logs
+- `/data/go2rtc.log` - go2rtc streaming logs
 
 **Note**: `/data` is a symlink to `/userdata` - they are the same location.
 
@@ -204,6 +218,51 @@ adb shell "tail -50 /data/webserver.log"
 
 # Camera daemon
 adb shell "tail -50 /data/camera-daemon.log"
+
+# go2rtc
+adb shell "tail -50 /data/go2rtc.log"
+
+# Monitor (crash detection and auto-restart)
+adb shell "tail -50 /data/webserver-monitor.log"
+```
+
+## Service Monitoring
+
+The webserver-ctl.sh script includes automatic crash recovery when started with the `--monitor` flag. This is enabled by default on boot.
+
+### How It Works
+
+The monitor:
+- Checks all services (webserver, camera daemon, go2rtc) every 10 seconds
+- Automatically restarts any crashed service
+- Logs all crashes and restarts with timestamps
+- Prevents infinite restart loops (max 5 consecutive failures per service)
+- Exits if a service fails 5 times in a row (requires manual intervention)
+
+### Monitor Commands
+
+```bash
+# Start services with monitoring (default on boot)
+adb shell "/data/apps/webserver-ctl.sh start --monitor"
+
+# Monitor already-running services
+adb shell "/data/apps/webserver-ctl.sh monitor"
+
+# View monitor logs
+adb shell "tail -f /data/webserver-monitor.log"
+
+# Stop monitoring (stop the services)
+adb shell "/data/apps/webserver-ctl.sh stop"
+```
+
+### Monitor Log Format
+
+```
+2025-10-15 03:15:42 - Service monitor started
+2025-10-15 03:28:15 - CRASH DETECTED: Web server not running (failure 1/5)
+2025-10-15 03:28:15 - Restarting web server...
+2025-10-15 03:28:18 - Web server restarted successfully
+2025-10-15 04:12:33 - Monitor stopped by user
 ```
 
 ## Troubleshooting
@@ -348,6 +407,11 @@ Typical boot sequence timing:
 
 ## Version History
 
-- **2025-10-15**: Updated webserver-ctl.sh to also manage camera daemon (start/stop/restart/status)
+- **2025-10-15**:
+  - Added automatic service monitoring and crash recovery
+  - Updated startup script to use `--monitor` flag by default
+  - Services now auto-restart on crash (webserver, camera daemon, go2rtc)
+  - Added monitor logging to `/data/webserver-monitor.log`
+  - Updated webserver-ctl.sh to also manage camera daemon and go2rtc
 - **2025-10-13**: Updated to use webserver-ctl.sh for proper network manager disabling
 - **2025-06**: Initial custom startup implementation

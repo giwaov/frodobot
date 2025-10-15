@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -398,6 +399,9 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	pingTicker := time.NewTicker(30 * time.Second)
 	defer pingTicker.Stop()
 
+	// Mutex to protect concurrent writes to WebSocket
+	var writeMutex sync.Mutex
+
 	// Channel to signal when to close
 	done := make(chan struct{})
 
@@ -417,9 +421,13 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			// Process the command
 			response := processCommand(&cmd)
 
-			// Send response back to client
+			// Send response back to client (protected by mutex)
+			writeMutex.Lock()
 			conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-			if err := conn.WriteJSON(response); err != nil {
+			err = conn.WriteJSON(response)
+			writeMutex.Unlock()
+
+			if err != nil {
 				log.Printf("Failed to send command response: %v", err)
 				return
 			}
@@ -446,19 +454,25 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			// Set write deadline
+			// Send JSON data over WebSocket (protected by mutex)
+			writeMutex.Lock()
 			conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			err = conn.WriteJSON(data)
+			writeMutex.Unlock()
 
-			// Send JSON data over WebSocket
-			if err := conn.WriteJSON(data); err != nil {
+			if err != nil {
 				log.Printf("WebSocket write error: %v", err)
 				return
 			}
 
 		case <-pingTicker.C:
-			// Send periodic ping to keep connection alive
+			// Send periodic ping to keep connection alive (protected by mutex)
+			writeMutex.Lock()
 			conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-			if err := conn.WriteMessage(websocket.PingMessage, nil); err != nil {
+			err = conn.WriteMessage(websocket.PingMessage, nil)
+			writeMutex.Unlock()
+
+			if err != nil {
 				log.Printf("WebSocket ping error: %v", err)
 				return
 			}
