@@ -24,9 +24,30 @@ func startHardwareReader() {
 		ReadTimeout: time.Millisecond * 100, // Shorter timeout for faster response
 	}
 
-	port, err := serial.OpenPort(config)
-	if err != nil {
-		log.Fatalf("Failed to open serial port: %v", err)
+	// Retry opening serial port with exponential backoff
+	// This handles race conditions with frodobot.bin at boot
+	var port *serial.Port
+	var err error
+	maxRetries := 10
+	retryDelay := 500 * time.Millisecond
+
+	for attempt := 1; attempt <= maxRetries; attempt++ {
+		port, err = serial.OpenPort(config)
+		if err == nil {
+			break // Success!
+		}
+
+		if attempt < maxRetries {
+			log.Printf("Failed to open /dev/ttyS0 (attempt %d/%d): %v - retrying in %v...",
+				attempt, maxRetries, err, retryDelay)
+			time.Sleep(retryDelay)
+			retryDelay = retryDelay * 2 // Exponential backoff (500ms, 1s, 2s, 4s, 8s...)
+			if retryDelay > 5*time.Second {
+				retryDelay = 5 * time.Second // Cap at 5 seconds
+			}
+		} else {
+			log.Fatalf("Failed to open serial port after %d attempts: %v", maxRetries, err)
+		}
 	}
 
 	// Store serial port for command sending

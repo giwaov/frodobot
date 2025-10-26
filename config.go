@@ -7,44 +7,83 @@ import (
 	"os"
 )
 
-// Load yaw offset from /data/yaw_offset.json
-func loadYawOffset() {
-	data, err := os.ReadFile("/data/yaw_offset.json")
-	if err != nil {
-		log.Printf("No yaw offset file found, using default 0°")
-		return
-	}
-
-	var config struct {
-		YawOffset int `json:"yaw_offset"`
-	}
-	if err := json.Unmarshal(data, &config); err != nil {
-		log.Printf("Failed to parse yaw offset file: %v", err)
-		return
-	}
-
-	yawOffsetMutex.Lock()
-	yawOffset = config.YawOffset
-	yawOffsetMutex.Unlock()
-
-	log.Printf("Loaded yaw offset: %d°", config.YawOffset)
+// OrientationOffsets stores roll, pitch, and yaw offsets
+type OrientationOffsets struct {
+	Roll  float64 `json:"roll"`
+	Pitch float64 `json:"pitch"`
+	Yaw   float64 `json:"yaw"`
 }
 
-// Save yaw offset to /data/yaw_offset.json
-func saveYawOffset(offset int) error {
-	config := map[string]int{
-		"yaw_offset": offset,
-	}
-
-	data, err := json.MarshalIndent(config, "", "\t")
+// Load orientation offsets from /data/orientation_offset.json
+func loadOrientationOffsets() {
+	data, err := os.ReadFile("/data/orientation_offset.json")
 	if err != nil {
-		return fmt.Errorf("failed to marshal yaw offset: %v", err)
+		// Try to migrate from old yaw_offset.json
+		if err := migrateYawOffset(); err != nil {
+			log.Printf("No orientation offset file found, using defaults (0°, 0°, 0°)")
+		}
+		return
 	}
 
-	if err := os.WriteFile("/data/yaw_offset.json", data, 0644); err != nil {
-		return fmt.Errorf("failed to write yaw offset file: %v", err)
+	var offsets OrientationOffsets
+	if err := json.Unmarshal(data, &offsets); err != nil {
+		log.Printf("Failed to parse orientation offset file: %v", err)
+		return
 	}
 
-	log.Printf("Saved yaw offset: %d°", offset)
+	orientationOffsetMutex.Lock()
+	orientationOffset = offsets
+	orientationOffsetMutex.Unlock()
+
+	log.Printf("Loaded orientation offsets: Roll=%.1f°, Pitch=%.1f°, Yaw=%.1f°",
+		offsets.Roll, offsets.Pitch, offsets.Yaw)
+}
+
+// Save orientation offsets to /data/orientation_offset.json
+func saveOrientationOffsets(offsets OrientationOffsets) error {
+	data, err := json.MarshalIndent(offsets, "", "\t")
+	if err != nil {
+		return fmt.Errorf("failed to marshal orientation offsets: %v", err)
+	}
+
+	if err := os.WriteFile("/data/orientation_offset.json", data, 0644); err != nil {
+		return fmt.Errorf("failed to write orientation offset file: %v", err)
+	}
+
+	log.Printf("Saved orientation offsets: Roll=%.1f°, Pitch=%.1f°, Yaw=%.1f°",
+		offsets.Roll, offsets.Pitch, offsets.Yaw)
+	return nil
+}
+
+// Migrate old yaw_offset.json to new orientation_offset.json format
+func migrateYawOffset() error {
+	data, err := os.ReadFile("/data/yaw_offset.json")
+	if err != nil {
+		return err
+	}
+
+	var oldConfig struct {
+		YawOffset int `json:"yaw_offset"`
+	}
+	if err := json.Unmarshal(data, &oldConfig); err != nil {
+		return err
+	}
+
+	// Create new format with migrated yaw offset
+	offsets := OrientationOffsets{
+		Roll:  0,
+		Pitch: 0,
+		Yaw:   float64(oldConfig.YawOffset),
+	}
+
+	if err := saveOrientationOffsets(offsets); err != nil {
+		return err
+	}
+
+	orientationOffsetMutex.Lock()
+	orientationOffset = offsets
+	orientationOffsetMutex.Unlock()
+
+	log.Printf("Migrated yaw offset %d° to orientation offsets", oldConfig.YawOffset)
 	return nil
 }

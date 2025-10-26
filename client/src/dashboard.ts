@@ -7,7 +7,7 @@ import { LogView } from './views/LogView';
 import { CommsView } from './views/CommsView';
 import { WebSocketConnection } from './websocket';
 import { DashboardUI } from './ui';
-import type { SensorData, RTKStatus, YawOffsetResponse } from './types';
+import type { SensorData, RTKStatus, OrientationOffsets, OrientationOffsetResponse } from './types';
 import './styles.css';
 
 class Dashboard {
@@ -20,7 +20,8 @@ class Dashboard {
   private commsView: CommsView;
   private wsConnection: WebSocketConnection;
   private ui: DashboardUI;
-  private yawOffset = 0;
+  private orientationOffsets: OrientationOffsets = { roll: 0, pitch: 0, yaw: 0 };
+  private latestSensorData: SensorData | null = null;
 
   constructor() {
     // Initialize view manager
@@ -72,7 +73,8 @@ class Dashboard {
     this.wsConnection = new WebSocketConnection(
       10, // Default 10Hz
       (data) => this.handleSensorData(data),
-      (connected) => this.ui.updateConnectionStatus(connected)
+      (connected) => this.ui.updateConnectionStatus(connected),
+      (latency) => this.ui.updateLatency(latency)
     );
 
     // Setup controls
@@ -84,8 +86,8 @@ class Dashboard {
     // Setup lights and audio controls
     this.setupLightsAndAudio();
 
-    // Load yaw offset from server
-    this.loadYawOffset();
+    // Load orientation offsets from server
+    this.loadOrientationOffsets();
 
     // Start WebSocket connection
     this.wsConnection.connect();
@@ -123,6 +125,9 @@ class Dashboard {
   }
 
   private handleSensorData(data: SensorData): void {
+    // Store latest sensor data for auto-level feature
+    this.latestSensorData = data;
+
     // Update UI
     this.ui.updateSensorData(data);
 
@@ -148,70 +153,121 @@ class Dashboard {
       });
     }
 
-    // Yaw offset slider control
-    const yawOffsetSlider = document.getElementById('yawOffsetSlider') as HTMLInputElement;
-    const yawOffsetValueSpan = document.getElementById('yawOffsetValue');
+    // Roll offset slider control
+    this.setupOffsetSlider('rollOffsetSlider', 'rollOffsetValue', 'roll');
 
-    if (yawOffsetSlider && yawOffsetValueSpan) {
-      yawOffsetSlider.addEventListener('input', (e) => {
+    // Pitch offset slider control
+    this.setupOffsetSlider('pitchOffsetSlider', 'pitchOffsetValue', 'pitch');
+
+    // Yaw offset slider control
+    this.setupOffsetSlider('yawOffsetSlider', 'yawOffsetValue', 'yaw');
+
+    // Auto-Level button
+    const autoLevelBtn = document.getElementById('autoLevelBtn');
+    if (autoLevelBtn) {
+      autoLevelBtn.addEventListener('click', () => this.autoLevel());
+    }
+  }
+
+  private setupOffsetSlider(sliderId: string, valueId: string, axis: 'roll' | 'pitch' | 'yaw'): void {
+    const slider = document.getElementById(sliderId) as HTMLInputElement;
+    const valueSpan = document.getElementById(valueId);
+
+    if (slider && valueSpan) {
+      slider.addEventListener('input', (e) => {
         const target = e.target as HTMLInputElement;
-        this.yawOffset = parseInt(target.value);
-        yawOffsetValueSpan.textContent = this.yawOffset.toString();
+        const value = parseFloat(target.value);
+        this.orientationOffsets[axis] = value;
+        valueSpan.textContent = value.toFixed(1);
 
         // Update ThreeView with new yaw offset
-        this.threeView.setYawOffset(this.yawOffset);
+        if (axis === 'yaw') {
+          this.threeView.setYawOffset(value);
+        }
       });
 
-      yawOffsetSlider.addEventListener('change', (e) => {
-        const target = e.target as HTMLInputElement;
-        const newOffset = parseInt(target.value);
-        this.saveYawOffset(newOffset);
+      slider.addEventListener('change', () => {
+        this.saveOrientationOffsets();
       });
     }
   }
 
-  private async loadYawOffset(): Promise<void> {
+  private async loadOrientationOffsets(): Promise<void> {
     try {
-      const response = await fetch('/api/yaw-offset');
-      const data: YawOffsetResponse = await response.json();
-      this.yawOffset = data.yaw_offset;
+      const response = await fetch('/api/orientation-offset');
+      const data: OrientationOffsetResponse = await response.json();
+      this.orientationOffsets = { roll: data.roll, pitch: data.pitch, yaw: data.yaw };
 
-      const yawOffsetSlider = document.getElementById('yawOffsetSlider') as HTMLInputElement;
-      const yawOffsetValueSpan = document.getElementById('yawOffsetValue');
-
-      if (yawOffsetSlider) {
-        yawOffsetSlider.value = this.yawOffset.toString();
-      }
-      if (yawOffsetValueSpan) {
-        yawOffsetValueSpan.textContent = this.yawOffset.toString();
-      }
+      // Update all sliders
+      this.updateOffsetSlider('rollOffsetSlider', 'rollOffsetValue', data.roll);
+      this.updateOffsetSlider('pitchOffsetSlider', 'pitchOffsetValue', data.pitch);
+      this.updateOffsetSlider('yawOffsetSlider', 'yawOffsetValue', data.yaw);
 
       // Set initial yaw offset in ThreeView
-      this.threeView.setYawOffset(this.yawOffset);
+      this.threeView.setYawOffset(data.yaw);
 
-      console.log('Loaded yaw offset:', this.yawOffset);
+      console.log('Loaded orientation offsets:', this.orientationOffsets);
     } catch (error) {
-      console.error('Failed to load yaw offset:', error);
+      console.error('Failed to load orientation offsets:', error);
     }
   }
 
-  private async saveYawOffset(offset: number): Promise<void> {
+  private updateOffsetSlider(sliderId: string, valueId: string, value: number): void {
+    const slider = document.getElementById(sliderId) as HTMLInputElement;
+    const valueSpan = document.getElementById(valueId);
+
+    if (slider) {
+      slider.value = value.toString();
+    }
+    if (valueSpan) {
+      valueSpan.textContent = value.toFixed(1);
+    }
+  }
+
+  private async saveOrientationOffsets(): Promise<void> {
     try {
-      const response = await fetch('/api/yaw-offset', {
+      const response = await fetch('/api/orientation-offset', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ yaw_offset: offset }),
+        body: JSON.stringify(this.orientationOffsets),
       });
 
-      const data: YawOffsetResponse = await response.json();
+      const data: OrientationOffsetResponse = await response.json();
       if (data.success) {
-        console.log('Yaw offset saved:', data.yaw_offset);
+        console.log('Orientation offsets saved:', data);
       } else {
-        console.error('Failed to save yaw offset:', data.error);
+        console.error('Failed to save orientation offsets:', data.error);
       }
     } catch (error) {
-      console.error('Error saving yaw offset:', error);
+      console.error('Failed to save orientation offsets:', error);
     }
+  }
+
+  private async autoLevel(): Promise<void> {
+    if (!this.latestSensorData) {
+      alert('No sensor data available yet. Please wait for connection.');
+      return;
+    }
+
+    // Use negative of current roll/pitch to zero them out
+    const newOffsets: OrientationOffsets = {
+      roll: -this.latestSensorData.roll,
+      pitch: -this.latestSensorData.pitch,
+      yaw: this.orientationOffsets.yaw, // Keep current yaw offset
+    };
+
+    this.orientationOffsets = newOffsets;
+
+    // Update all sliders
+    this.updateOffsetSlider('rollOffsetSlider', 'rollOffsetValue', newOffsets.roll);
+    this.updateOffsetSlider('pitchOffsetSlider', 'pitchOffsetValue', newOffsets.pitch);
+    this.updateOffsetSlider('yawOffsetSlider', 'yawOffsetValue', newOffsets.yaw);
+
+    // Save to server
+    await this.saveOrientationOffsets();
+
+    console.log('Auto-leveled! New offsets:', newOffsets);
+    alert(`Auto-Level Complete!\nRoll offset: ${newOffsets.roll.toFixed(1)}°\nPitch offset: ${newOffsets.pitch.toFixed(1)}°`);
   }
 
   private async updateRTKStatus(): Promise<void> {

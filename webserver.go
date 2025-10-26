@@ -149,11 +149,11 @@ var (
 	ahrsFilter           *MadgwickFilter
 	wheelOdometry        *control.WheelOdometry      // Wheel odometry estimator
 	stateEstimator       *estimation.StateEstimator  // EKF state estimator for sensor fusion
-	currentStats         Stats
-	statsMutex           sync.RWMutex
-	yawOffset            int // Yaw offset in degrees
-	yawOffsetMutex       sync.RWMutex
-	startTime            time.Time
+	currentStats            Stats
+	statsMutex              sync.RWMutex
+	orientationOffset       OrientationOffsets // Roll, Pitch, Yaw offsets in degrees
+	orientationOffsetMutex  sync.RWMutex
+	startTime               time.Time
 	serialPort           io.Writer // Serial port for sending commands
 	serialPortMutex      sync.Mutex
 	upgrader             = websocket.Upgrader{
@@ -212,8 +212,8 @@ func main() {
 	// Initialize WebSocket connection tracking
 	wsConnections = make(map[*websocket.Conn]bool)
 
-	// Load yaw offset from file
-	loadYawOffset()
+	// Load orientation offsets from file
+	loadOrientationOffsets()
 
 	// Load AP configuration
 	InitAPConfig()
@@ -592,22 +592,82 @@ func main() {
 	})
 
 	// Yaw offset endpoint - GET to retrieve, POST to update
+	// Orientation offset API endpoint
+	http.HandleFunc("/api/orientation-offset", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		switch r.Method {
+		case "GET":
+			// Return current orientation offsets
+			orientationOffsetMutex.RLock()
+			offsets := orientationOffset
+			orientationOffsetMutex.RUnlock()
+
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"roll":  offsets.Roll,
+				"pitch": offsets.Pitch,
+				"yaw":   offsets.Yaw,
+			})
+
+		case "POST":
+			// Update orientation offsets
+			var req OrientationOffsets
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, fmt.Sprintf(`{"error":"Invalid request: %v"}`, err), http.StatusBadRequest)
+				return
+			}
+
+			// Validate ranges
+			if req.Roll < -180 || req.Roll > 180 {
+				http.Error(w, `{"error":"Roll offset must be between -180 and 180"}`, http.StatusBadRequest)
+				return
+			}
+			if req.Pitch < -180 || req.Pitch > 180 {
+				http.Error(w, `{"error":"Pitch offset must be between -180 and 180"}`, http.StatusBadRequest)
+				return
+			}
+			if req.Yaw < -180 || req.Yaw > 180 {
+				http.Error(w, `{"error":"Yaw offset must be between -180 and 180"}`, http.StatusBadRequest)
+				return
+			}
+
+			// Update and save
+			orientationOffsetMutex.Lock()
+			orientationOffset = req
+			orientationOffsetMutex.Unlock()
+
+			if err := saveOrientationOffsets(req); err != nil {
+				http.Error(w, fmt.Sprintf(`{"error":"Failed to save orientation offsets: %v"}`, err), http.StatusInternalServerError)
+				return
+			}
+
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"success": true,
+				"roll":    req.Roll,
+				"pitch":   req.Pitch,
+				"yaw":     req.Yaw,
+			})
+
+		default:
+			http.Error(w, `{"error":"Method not allowed"}`, http.StatusMethodNotAllowed)
+		}
+	})
+
+	// Legacy yaw-offset endpoint for backward compatibility
 	http.HandleFunc("/api/yaw-offset", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 
 		switch r.Method {
 		case "GET":
-			// Return current yaw offset
-			yawOffsetMutex.RLock()
-			offset := yawOffset
-			yawOffsetMutex.RUnlock()
+			orientationOffsetMutex.RLock()
+			offset := orientationOffset.Yaw
+			orientationOffsetMutex.RUnlock()
 
-			json.NewEncoder(w).Encode(map[string]int{
-				"yaw_offset": offset,
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"yaw_offset": int(offset),
 			})
 
 		case "POST":
-			// Update yaw offset
 			var req struct {
 				YawOffset int `json:"yaw_offset"`
 			}
@@ -616,18 +676,12 @@ func main() {
 				return
 			}
 
-			// Validate range
-			if req.YawOffset < -180 || req.YawOffset > 180 {
-				http.Error(w, `{"error":"Yaw offset must be between -180 and 180"}`, http.StatusBadRequest)
-				return
-			}
+			orientationOffsetMutex.Lock()
+			orientationOffset.Yaw = float64(req.YawOffset)
+			offsets := orientationOffset
+			orientationOffsetMutex.Unlock()
 
-			// Update and save
-			yawOffsetMutex.Lock()
-			yawOffset = req.YawOffset
-			yawOffsetMutex.Unlock()
-
-			if err := saveYawOffset(req.YawOffset); err != nil {
+			if err := saveOrientationOffsets(offsets); err != nil {
 				http.Error(w, fmt.Sprintf(`{"error":"Failed to save yaw offset: %v"}`, err), http.StatusInternalServerError)
 				return
 			}

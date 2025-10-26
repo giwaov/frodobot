@@ -1,7 +1,18 @@
 import type { SensorData, RTKStatus } from './types';
 import { FixQualityNames, FixQualityColors } from './types';
+import { LatencyGraph } from './LatencyGraph';
 
 export class DashboardUI {
+  private latencyGraph: LatencyGraph | null = null;
+
+  constructor() {
+    // Initialize latency graph
+    try {
+      this.latencyGraph = new LatencyGraph('latencyGraph', 100, 120, 40);
+    } catch (e) {
+      console.warn('Failed to initialize latency graph:', e);
+    }
+  }
   public updateSensorData(data: SensorData): void {
     // Battery
     this.updateBattery(data.battery, data.voltage, data.current, data.power);
@@ -199,6 +210,12 @@ export class DashboardUI {
 
     if (statusText) {
       statusText.textContent = connected ? 'Connected' : 'Reconnecting...';
+    }
+  }
+
+  public updateLatency(latency: number): void {
+    if (this.latencyGraph) {
+      this.latencyGraph.addSample(latency);
     }
   }
 

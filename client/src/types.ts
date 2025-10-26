@@ -96,6 +96,20 @@ export interface YawOffsetResponse {
   error?: string;
 }
 
+export interface OrientationOffsets {
+  roll: number;
+  pitch: number;
+  yaw: number;
+}
+
+export interface OrientationOffsetResponse {
+  success?: boolean;
+  roll: number;
+  pitch: number;
+  yaw: number;
+  error?: string;
+}
+
 export interface APConfig {
   ssid: string;
   password: string;

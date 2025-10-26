@@ -3,20 +3,26 @@ import type { SensorData } from './types';
 export class WebSocketConnection {
   private ws: WebSocket | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private pingTimer: ReturnType<typeof setInterval> | null = null;
   private isConnecting = false;
   private currentHz: number;
+  private currentLatency: number = 0;
+  private pendingPings: Map<string, number> = new Map(); // Map of ping ID -> send timestamp
   private onDataCallback: (data: SensorData) => void;
   private onStatusCallback: (connected: boolean) => void;
+  private onLatencyCallback: (latency: number) => void;
   private commandCallbacks: Map<string, (response: any) => void> = new Map();
 
   constructor(
     hz: number,
     onData: (data: SensorData) => void,
-    onStatus: (connected: boolean) => void
+    onStatus: (connected: boolean) => void,
+    onLatency: (latency: number) => void
   ) {
     this.currentHz = hz;
     this.onDataCallback = onData;
     this.onStatusCallback = onStatus;
+    this.onLatencyCallback = onLatency;
   }
 
   public connect(): void {
@@ -43,6 +49,9 @@ export class WebSocketConnection {
         clearTimeout(this.reconnectTimer);
         this.reconnectTimer = null;
       }
+
+      // Start periodic ping to measure latency (every 2 seconds)
+      this.startPingTimer();
     };
 
     this.ws.onmessage = (event) => {
@@ -50,11 +59,27 @@ export class WebSocketConnection {
 
       // Check if this is a command response (has success/error fields)
       if ('success' in data || 'error' in data) {
-        // Command response - log it
-        if (data.success) {
-          console.log('✓ Command response:', data.message || 'Success');
-        } else {
-          console.error('✗ Command failed:', data.error || 'Unknown error');
+        // Check if this is a pong response with ID
+        if (data.message === 'pong' && data.data && data.data.id) {
+          const pingId = data.data.id;
+          const sendTime = this.pendingPings.get(pingId);
+
+          if (sendTime !== undefined) {
+            const latency = Date.now() - sendTime;
+            this.currentLatency = latency;
+            this.onLatencyCallback(latency);
+            this.pendingPings.delete(pingId);
+          }
+          return;
+        }
+
+        // Command response - log it (skip logging pings)
+        if (data.message !== 'pong') {
+          if (data.success) {
+            console.log('✓ Command response:', data.message || 'Success');
+          } else {
+            console.error('✗ Command failed:', data.error || 'Unknown error');
+          }
         }
 
         // Check for command-specific callbacks
@@ -88,6 +113,9 @@ export class WebSocketConnection {
       this.isConnecting = false;
       this.onStatusCallback(false);
 
+      // Stop ping timer
+      this.stopPingTimer();
+
       // Clear any existing timer
       if (this.reconnectTimer) {
         clearTimeout(this.reconnectTimer);
@@ -103,6 +131,9 @@ export class WebSocketConnection {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+
+    // Stop ping timer
+    this.stopPingTimer();
 
     if (this.ws) {
       this.ws.onclose = null;
@@ -141,5 +172,63 @@ export class WebSocketConnection {
     } catch (error) {
       console.error('Failed to send command:', error);
     }
+  }
+
+  private startPingTimer(): void {
+    // Clear any existing timer
+    this.stopPingTimer();
+
+    // Send first ping immediately
+    this.sendPing();
+
+    // Send ping every 2 seconds
+    this.pingTimer = setInterval(() => {
+      this.sendPing();
+    }, 2000);
+  }
+
+  private stopPingTimer(): void {
+    if (this.pingTimer) {
+      clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
+    this.pendingPings.clear();
+  }
+
+  private sendPing(): void {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      return;
+    }
+
+    // Generate random ping ID
+    const pingId = Math.random().toString(36).substring(2, 15);
+
+    // Record when we sent this ping
+    this.pendingPings.set(pingId, Date.now());
+
+    // Clean up old pings (older than 10 seconds) to prevent memory leak
+    const now = Date.now();
+    for (const [id, time] of this.pendingPings.entries()) {
+      if (now - time > 10000) {
+        this.pendingPings.delete(id);
+      }
+    }
+
+    // Send ping command with ID
+    const command = {
+      type: 'ping',
+      data: { id: pingId }
+    };
+
+    try {
+      this.ws.send(JSON.stringify(command));
+    } catch (error) {
+      console.error('Failed to send ping:', error);
+      this.pendingPings.delete(pingId);
+    }
+  }
+
+  public getLatency(): number {
+    return this.currentLatency;
   }
 }

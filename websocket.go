@@ -77,16 +77,33 @@ func getSensorData() (*SensorData, error) {
 	// Get odometry data
 	odom := wheelOdometry.GetOdometry()
 
+	// Apply orientation offsets to compensate for IMU mounting angle
+	orientationOffsetMutex.RLock()
+	offsets := orientationOffset
+	orientationOffsetMutex.RUnlock()
+
+	correctedRoll := roll + offsets.Roll
+	correctedPitch := pitch + offsets.Pitch
+	correctedYaw := heading + offsets.Yaw
+
+	// Normalize yaw to -180 to 180 range
+	for correctedYaw > 180 {
+		correctedYaw -= 360
+	}
+	for correctedYaw < -180 {
+		correctedYaw += 360
+	}
+
 	data := &SensorData{
 		Battery:     telem.GetBatteryPercent(),
 		Voltage:     telem.GetVoltage(),
 		Current:     telem.GetCurrent(),
 		Power:       telem.GetPower(),
 		SignalLevel: gps.Satellites / 10,
-		Orientation: int(heading), // Legacy field - use AHRS heading
-		Roll:        roll,
-		Pitch:       pitch,
-		Yaw:         heading, // Use AHRS-calculated heading from magnetometer
+		Orientation: int(correctedYaw), // Legacy field - use corrected AHRS heading
+		Roll:        correctedRoll,
+		Pitch:       correctedPitch,
+		Yaw:         correctedYaw, // Use corrected AHRS-calculated heading from magnetometer
 		Lamp:        0,
 		Speed:       0,
 		GPSSignal:   gps.Signal,   // Signal strength 0-100% (based on avg SNR, max 50 dBHz)
@@ -150,7 +167,30 @@ func getSensorData() (*SensorData, error) {
 
 // Process incoming commands from WebSocket
 func processCommand(cmd *Command) CommandResponse {
-	// Check if serial port is available
+	var err error
+
+	switch cmd.Type {
+	case "ping":
+		// Echo back the ping ID for client-side latency measurement
+		var pingData map[string]interface{}
+		if err := json.Unmarshal(cmd.Data, &pingData); err == nil {
+			// Echo back the ID if provided
+			if id, ok := pingData["id"]; ok {
+				return CommandResponse{
+					Success: true,
+					Message: "pong",
+					Data:    map[string]interface{}{"id": id},
+				}
+			}
+		}
+		// Fallback response if no ID provided
+		return CommandResponse{
+			Success: true,
+			Message: "pong",
+		}
+	}
+
+	// Check if serial port is available (for commands that need it)
 	serialPortMutex.Lock()
 	port := serialPort
 	serialPortMutex.Unlock()
@@ -161,8 +201,6 @@ func processCommand(cmd *Command) CommandResponse {
 			Error:   "Serial port not available",
 		}
 	}
-
-	var err error
 
 	switch cmd.Type {
 	case "motor":

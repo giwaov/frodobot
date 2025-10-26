@@ -3,6 +3,7 @@
 # Device IP address - can be overridden with: make deploy DEVICE_IP=x.x.x.x
 # DEVICE_IP ?= 10.227.1.117
 DEVICE_IP=192.168.11.1
+# DEVICE_IP=100.77.197.13
 
 # Webserver settings
 BINARY_NAME = webserver

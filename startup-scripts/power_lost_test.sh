@@ -22,6 +22,19 @@ echo "Network manager disabled - all interfaces will stay up"
 echo "Disabling chisel tunnel..."
 killall chisel.sh chisel 2>/dev/null || true
 
+# CRITICAL: Kill frodobot services to prevent serial port conflicts
+# The frodobot.sh script has a "while true" restart loop, so we must kill it
+echo "Stopping frodobot services to free /dev/ttyS0..."
+killall -9 frodobot.sh frodobot.bin frodobot-uart 2>/dev/null || true
+
+# Brief verification with one retry (fast - only 1 second total)
+sleep 0.5
+if ps | grep -E 'frodobot\.(sh|bin)|frodobot-uart' | grep -v grep > /dev/null 2>&1; then
+    echo "Frodobot respawned - killing again..."
+    killall -9 frodobot.sh frodobot.bin frodobot-uart 2>/dev/null || true
+    sleep 0.5
+fi
+
 # Fix system time (device clock resets to 2021 on boot, breaking SSL)
 # Set to a valid time for certificate verification
 echo "Setting system time..."
