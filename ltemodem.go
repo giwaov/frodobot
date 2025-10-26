@@ -587,6 +587,10 @@ func InitLTE() error {
 		log.Println("LTE auto-connect disabled or no APN configured")
 	}
 
+	// Start route priority manager to ensure WiFi is always preferred over LTE
+	// This runs continuously in the background
+	SupervisedGoroutine("Route priority manager", manageRoutePriority, 60*time.Second)
+
 	return nil
 }
 
@@ -768,4 +772,150 @@ func RestartLTE() error {
 
 	log.Printf("LTE modem restarted")
 	return nil
+}
+
+// manageRoutePriority ensures WiFi is prioritized over LTE for internet traffic
+// by adjusting route metrics (lower metric = higher priority)
+func manageRoutePriority() {
+	const (
+		wifiMetric = 10  // WiFi gets higher priority (lower metric)
+		lteMetric  = 100 // LTE gets lower priority (higher metric)
+	)
+
+	// Run once immediately, then every 10 seconds for fast recovery
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+
+	adjustRoutes := func() {
+		// Check if both interfaces are up
+		wwan0Up := isInterfaceUp("wwan0")
+		wlan0Up := isInterfaceUp("wlan0")
+
+		if !wwan0Up && !wlan0Up {
+			return // Nothing to do
+		}
+
+		// Get current routes
+		output, err := exec.Command("route", "-n").Output()
+		if err != nil {
+			log.Printf("Failed to get routes: %v", err)
+			return
+		}
+
+		routeTable := string(output)
+		needsUpdate := false
+
+		// Check LTE route metric
+		if wwan0Up {
+			if strings.Contains(routeTable, "0.0.0.0") && strings.Contains(routeTable, "wwan0") {
+				// Parse to check if metric is correct
+				lines := strings.Split(routeTable, "\n")
+				for _, line := range lines {
+					if strings.HasPrefix(line, "0.0.0.0") && strings.Contains(line, "wwan0") {
+						fields := strings.Fields(line)
+						if len(fields) >= 5 {
+							metric := fields[4]
+							if metric != fmt.Sprintf("%d", lteMetric) {
+								needsUpdate = true
+								break
+							}
+						}
+					}
+				}
+			}
+		}
+
+		// Check WiFi route metric
+		if wlan0Up {
+			if strings.Contains(routeTable, "0.0.0.0") && strings.Contains(routeTable, "wlan0") {
+				lines := strings.Split(routeTable, "\n")
+				for _, line := range lines {
+					if strings.HasPrefix(line, "0.0.0.0") && strings.Contains(line, "wlan0") {
+						fields := strings.Fields(line)
+						if len(fields) >= 5 {
+							metric := fields[4]
+							if metric != fmt.Sprintf("%d", wifiMetric) {
+								needsUpdate = true
+								break
+							}
+						}
+					}
+				}
+			}
+		}
+
+		if !needsUpdate {
+			return
+		}
+
+		log.Println("Adjusting route priorities (WiFi > LTE)...")
+
+		// Fix LTE route if present
+		if wwan0Up {
+			// Get LTE gateway
+			lteGW := getDefaultGateway("wwan0")
+			if lteGW != "" {
+				// Delete old route
+				exec.Command("route", "del", "default", "gw", lteGW, "dev", "wwan0").Run()
+				// Add with correct metric
+				if err := exec.Command("route", "add", "default", "gw", lteGW, "dev", "wwan0", "metric", fmt.Sprintf("%d", lteMetric)).Run(); err != nil {
+					log.Printf("Failed to set LTE route metric: %v", err)
+				} else {
+					log.Printf("Set LTE route metric to %d (lower priority)", lteMetric)
+				}
+			}
+		}
+
+		// Fix WiFi route if present
+		if wlan0Up {
+			// Get WiFi gateway
+			wifiGW := getDefaultGateway("wlan0")
+			if wifiGW != "" {
+				// Delete old route
+				exec.Command("route", "del", "default", "gw", wifiGW, "dev", "wlan0").Run()
+				// Add with correct metric
+				if err := exec.Command("route", "add", "default", "gw", wifiGW, "dev", "wlan0", "metric", fmt.Sprintf("%d", wifiMetric)).Run(); err != nil {
+					log.Printf("Failed to set WiFi route metric: %v", err)
+				} else {
+					log.Printf("Set WiFi route metric to %d (higher priority)", wifiMetric)
+				}
+			}
+		}
+	}
+
+	// Run immediately
+	adjustRoutes()
+
+	// Then run periodically
+	for range ticker.C {
+		adjustRoutes()
+	}
+}
+
+// isInterfaceUp checks if a network interface is up
+func isInterfaceUp(ifname string) bool {
+	output, err := exec.Command("ifconfig", ifname).Output()
+	if err != nil {
+		return false
+	}
+	return strings.Contains(string(output), "UP") && strings.Contains(string(output), "inet addr")
+}
+
+// getDefaultGateway extracts the default gateway for a specific interface
+func getDefaultGateway(ifname string) string {
+	output, err := exec.Command("route", "-n").Output()
+	if err != nil {
+		return ""
+	}
+
+	lines := strings.Split(string(output), "\n")
+	for _, line := range lines {
+		if strings.HasPrefix(line, "0.0.0.0") && strings.Contains(line, ifname) {
+			fields := strings.Fields(line)
+			if len(fields) >= 2 {
+				return fields[1] // Gateway is second field
+			}
+		}
+	}
+	return ""
 }
