@@ -1,5 +1,5 @@
 #!/bin/sh
-# Frodobot Web Server, Camera Daemon & go2rtc Control Script
+# Frodobot Web Server, Camera Daemon, go2rtc & Tailscale Control Script
 # Usage: webserver-ctl.sh {start|stop|restart|status|logs|monitor}
 
 WEBSERVER_BIN="/data/apps/webserver"
@@ -7,6 +7,8 @@ PID_FILE="/data/apps/webserver.pid"
 LOG_FILE="/data/webserver.log"
 CAMERA_CTL="/data/apps/camera-daemon-ctl.sh"
 GO2RTC_CTL="/data/apps/go2rtc-ctl.sh"
+TAILSCALE_CTL="/data/apps/tailscale-ctl.sh"
+TAILSCALE_AUTHKEY="tskey-auth-kMWHFdgTWw11CNTRL-JN9eZYBcA8E49J8c4PmY8EWiFP3Lqn26E"
 MONITOR_LOG="/data/webserver-monitor.log"
 
 get_pid() {
@@ -110,6 +112,28 @@ start_webserver() {
             "$GO2RTC_CTL" start
         fi
 
+        # Start Tailscale VPN if control script exists
+        if [ -x "$TAILSCALE_CTL" ]; then
+            echo ""
+            echo "=== Starting Tailscale VPN ==="
+
+            # Fix system time first (device clock resets to 2021, breaking SSL)
+            date -s "2026-01-01 00:00:00" >/dev/null 2>&1 || true
+
+            "$TAILSCALE_CTL" start
+
+            # Wait for daemon to start
+            sleep 2
+
+            # Authenticate and connect
+            if [ -n "$TAILSCALE_AUTHKEY" ]; then
+                "$TAILSCALE_CTL" up --authkey="$TAILSCALE_AUTHKEY" >/dev/null 2>&1 &
+                echo "Tailscale authentication in progress..."
+            else
+                echo "Warning: No auth key configured"
+            fi
+        fi
+
         return 0
     else
         echo "Failed to start web server. Check logs:"
@@ -120,7 +144,14 @@ start_webserver() {
 }
 
 stop_webserver() {
-    # Stop go2rtc first if control script exists
+    # Stop Tailscale first if control script exists
+    if [ -x "$TAILSCALE_CTL" ]; then
+        echo "=== Stopping Tailscale VPN ==="
+        "$TAILSCALE_CTL" stop
+        echo ""
+    fi
+
+    # Stop go2rtc if control script exists
     if [ -x "$GO2RTC_CTL" ]; then
         "$GO2RTC_CTL" stop
         echo ""
@@ -201,6 +232,13 @@ status_webserver() {
         "$GO2RTC_CTL" status
     fi
 
+    # Show Tailscale status if control script exists
+    if [ -x "$TAILSCALE_CTL" ]; then
+        echo ""
+        echo "=== Tailscale VPN ==="
+        "$TAILSCALE_CTL" status
+    fi
+
     if is_running; then
         return 0
     else
@@ -238,6 +276,7 @@ monitor_services() {
     WEBSERVER_FAILURES=0
     CAMERA_FAILURES=0
     GO2RTC_FAILURES=0
+    TAILSCALE_FAILURES=0
     MAX_FAILURES=5
 
     while true; do
@@ -325,6 +364,44 @@ monitor_services() {
             fi
         fi
 
+        # Check Tailscale if control script exists
+        if [ -x "$TAILSCALE_CTL" ]; then
+            if ! "$TAILSCALE_CTL" status > /dev/null 2>&1; then
+                TAILSCALE_FAILURES=$((TAILSCALE_FAILURES + 1))
+
+                if [ "$TAILSCALE_FAILURES" -le "$MAX_FAILURES" ]; then
+                    log_monitor "CRASH DETECTED: Tailscale not running (failure $TAILSCALE_FAILURES/$MAX_FAILURES)"
+                    log_monitor "Restarting Tailscale..."
+
+                    # Fix system time first
+                    date -s "2026-01-01 00:00:00" >> "$MONITOR_LOG" 2>&1 || true
+
+                    "$TAILSCALE_CTL" start >> "$MONITOR_LOG" 2>&1
+                    sleep 2
+
+                    # Re-authenticate
+                    if [ -n "$TAILSCALE_AUTHKEY" ]; then
+                        "$TAILSCALE_CTL" up --authkey="$TAILSCALE_AUTHKEY" >> "$MONITOR_LOG" 2>&1 &
+                    fi
+
+                    sleep 3
+
+                    if "$TAILSCALE_CTL" status > /dev/null 2>&1; then
+                        log_monitor "Tailscale restarted successfully"
+                        TAILSCALE_FAILURES=0
+                    else
+                        log_monitor "ERROR: Failed to restart Tailscale"
+                    fi
+                else
+                    log_monitor "CRITICAL: Tailscale failed $MAX_FAILURES times, giving up"
+                fi
+            else
+                if [ "$TAILSCALE_FAILURES" -gt 0 ]; then
+                    TAILSCALE_FAILURES=0
+                fi
+            fi
+        fi
+
         # Check every 10 seconds
         sleep 10
     done
@@ -372,10 +449,10 @@ case "$1" in
         echo "Usage: $0 {start|debug|stop|restart|status|logs|monitor}"
         echo ""
         echo "Commands:"
-        echo "  start           - Start web server, camera daemon, and go2rtc"
+        echo "  start           - Start web server, camera daemon, go2rtc, and Tailscale"
         echo "  start --monitor - Start services and monitor for crashes (auto-restart)"
         echo "  debug           - Start web server in DEBUG mode (verbose logging)"
-        echo "  stop            - Stop all services (go2rtc, camera daemon, web server)"
+        echo "  stop            - Stop all services (Tailscale, go2rtc, camera daemon, web server)"
         echo "  restart         - Restart all services"
         echo "  status          - Check status of all services"
         echo "  logs            - Follow web server log file (Ctrl+C to exit)"
@@ -394,6 +471,7 @@ case "$1" in
         echo "  Web server:    /data/webserver.log"
         echo "  Camera daemon: /data/camera-daemon.log"
         echo "  go2rtc:        /data/go2rtc.log"
+        echo "  Tailscale:     /data/tailscale.log"
         echo "  Monitor:       /data/webserver-monitor.log"
         exit 1
         ;;

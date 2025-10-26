@@ -21,6 +21,15 @@ GO2RTC_REMOTE_PATH = /data/apps/go2rtc
 GO2RTC_CONFIG = go2rtc.yaml
 GO2RTC_REMOTE_CONFIG = /data/apps/go2rtc.yaml
 
+# Tailscale settings
+TAILSCALE_DIR = tailscale_1.76.6_arm
+TAILSCALED_BINARY = $(TAILSCALE_DIR)/tailscaled
+TAILSCALE_BINARY = $(TAILSCALE_DIR)/tailscale
+TAILSCALED_REMOTE_PATH = /data/apps/tailscaled
+TAILSCALE_REMOTE_PATH = /data/apps/tailscale
+TAILSCALE_CTL_SCRIPT = startup-scripts/tailscale-ctl.sh
+TAILSCALE_CTL_REMOTE = /data/apps/tailscale-ctl.sh
+
 # Version information
 VERSION := 1.0.0
 BUILD_TIME := $(shell date -u '+%Y-%m-%d_%H:%M:%S_UTC')
@@ -29,7 +38,7 @@ GIT_HASH := $(shell git rev-parse --short HEAD 2>/dev/null || echo "no-git")
 # Build flags
 LDFLAGS := -X 'main.Version=$(VERSION)' -X 'main.BuildTime=$(BUILD_TIME)' -X 'main.GitHash=$(GIT_HASH)'
 
-.PHONY: all build build-client build-camera deploy deploy-camera deploy-go2rtc update-client update-camera restart restart-camera logs logs-camera tail tail-camera status status-camera stop stop-camera clean clean-camera help start update reset
+.PHONY: all build build-client build-camera deploy deploy-camera deploy-go2rtc deploy-tailscale start-tailscale stop-tailscale status-tailscale up-tailscale down-tailscale logs-tailscale update-client update-camera restart restart-camera logs logs-camera tail tail-camera status status-camera stop stop-camera clean clean-camera help start update reset
 
 # Default target - build both webserver and camera
 all: build build-camera
@@ -103,6 +112,71 @@ deploy-go2rtc:
 	adb push go2rtc-ctl.sh /data/apps/go2rtc-ctl.sh
 	adb shell "chmod +x /data/apps/go2rtc-ctl.sh"
 	@echo "✓ go2rtc deploy complete"
+
+# Deploy Tailscale VPN to device
+deploy-tailscale:
+	@echo "Connecting to device at $(DEVICE_IP)..."
+	adb connect $(DEVICE_IP)
+	@echo "Pushing tailscaled daemon to device..."
+	adb push $(TAILSCALED_BINARY) $(TAILSCALED_REMOTE_PATH)
+	adb shell "chmod +x $(TAILSCALED_REMOTE_PATH)"
+	@echo "Pushing tailscale CLI to device..."
+	adb push $(TAILSCALE_BINARY) $(TAILSCALE_REMOTE_PATH)
+	adb shell "chmod +x $(TAILSCALE_REMOTE_PATH)"
+	@echo "Pushing tailscale control script..."
+	adb push $(TAILSCALE_CTL_SCRIPT) $(TAILSCALE_CTL_REMOTE)
+	adb shell "chmod +x $(TAILSCALE_CTL_REMOTE)"
+	@echo "Creating tailscale state directory..."
+	adb shell "mkdir -p /data/tailscale"
+	@echo "✓ Tailscale deploy complete"
+	@echo ""
+	@echo "Next steps:"
+	@echo "  1. Start tailscaled: make start-tailscale"
+	@echo "  2. Authenticate:     make up-tailscale"
+	@echo "  3. Check status:     make status-tailscale"
+
+# Start Tailscale daemon
+start-tailscale:
+	@echo "Starting Tailscale daemon on $(DEVICE_IP)..."
+	adb connect $(DEVICE_IP)
+	adb shell "$(TAILSCALE_CTL_REMOTE) start"
+
+# Stop Tailscale daemon
+stop-tailscale:
+	@echo "Stopping Tailscale daemon on $(DEVICE_IP)..."
+	adb connect $(DEVICE_IP)
+	adb shell "$(TAILSCALE_CTL_REMOTE) stop"
+
+# Check Tailscale status
+status-tailscale:
+	@echo "Checking Tailscale status on $(DEVICE_IP)..."
+	adb connect $(DEVICE_IP)
+	adb shell "$(TAILSCALE_CTL_REMOTE) status"
+
+# Connect to Tailscale network (requires authentication on first run)
+# Usage: make up-tailscale [AUTHKEY=tskey-auth-xxx]
+up-tailscale:
+	@echo "Bringing Tailscale up on $(DEVICE_IP)..."
+	adb connect $(DEVICE_IP)
+	@if [ -n "$(AUTHKEY)" ]; then \
+		echo "Using provided auth key for authentication..."; \
+		adb shell "$(TAILSCALE_CTL_REMOTE) up --authkey=$(AUTHKEY)"; \
+	else \
+		echo "No auth key provided - you'll need to authenticate via the URL shown"; \
+		adb shell "$(TAILSCALE_CTL_REMOTE) up"; \
+	fi
+
+# Disconnect from Tailscale network
+down-tailscale:
+	@echo "Bringing Tailscale down on $(DEVICE_IP)..."
+	adb connect $(DEVICE_IP)
+	adb shell "$(TAILSCALE_CTL_REMOTE) down"
+
+# View Tailscale logs
+logs-tailscale:
+	@echo "Following Tailscale logs from $(DEVICE_IP) (Ctrl+C to exit)..."
+	adb connect $(DEVICE_IP)
+	adb shell "$(TAILSCALE_CTL_REMOTE) logs"
 
 # Update only client files (faster iteration on client changes)
 update-client: build-client

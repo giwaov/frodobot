@@ -18,6 +18,32 @@ ifconfig wlan0 up 2>/dev/null || true
 
 echo "Network manager disabled - all interfaces will stay up"
 
+# Kill chisel tunnel (replaced by Tailscale)
+echo "Disabling chisel tunnel..."
+killall chisel.sh chisel 2>/dev/null || true
+
+# Fix system time (device clock resets to 2021 on boot, breaking SSL)
+# Set to a valid time for certificate verification
+echo "Setting system time..."
+date -s "2026-01-01 00:00:00" >/dev/null 2>&1 || true
+
+# Start Tailscale VPN for remote access
+echo "Starting Tailscale VPN..."
+if [ -x /data/apps/tailscale-ctl.sh ]; then
+    /data/apps/tailscale-ctl.sh start >/dev/null 2>&1
+
+    # Wait for daemon to start
+    sleep 3
+
+    # Authenticate and bring up the connection
+    # Note: Uses reusable auth key configured in Tailscale admin console
+    /data/apps/tailscale-ctl.sh up --authkey=tskey-auth-kMWHFdgTWw11CNTRL-JN9eZYBcA8E49J8c4PmY8EWiFP3Lqn26E >/dev/null 2>&1 &
+
+    echo "Tailscale started"
+else
+    echo "Tailscale not installed, skipping..."
+fi
+
 # Load configuration
 CONFIG_FILE="/data/config/server-mode.conf"
 if [ -f "$CONFIG_FILE" ]; then
