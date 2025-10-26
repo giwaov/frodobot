@@ -1,0 +1,3 @@
+[submodule "earth-rover-mini"]
+	path = earth-rover-mini
+	url = https://github.com/jleppert/earth-rover-mini.git

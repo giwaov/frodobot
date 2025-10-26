@@ -1,7 +1,8 @@
 # Frodobot Web Server & Camera Daemon Makefile
 
 # Device IP address - can be overridden with: make deploy DEVICE_IP=x.x.x.x
-DEVICE_IP ?= 10.227.1.117
+# DEVICE_IP ?= 10.227.1.117
+DEVICE_IP=192.168.11.1
 
 # Webserver settings
 BINARY_NAME = webserver

@@ -11,6 +11,9 @@ include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
+# Include Rockchip headers (add after TOOLCHAIN_ROOT is defined below)
+# This will be added after TOOLCHAIN_ROOT is set
+
 # Rockchip library paths
 # Set via TOOLCHAIN_ROOT environment variable or toolchain file
 if(DEFINED ENV{TOOLCHAIN_ROOT})
@@ -21,6 +24,9 @@ endif()
 
 message(STATUS "TOOLCHAIN_ROOT: ${TOOLCHAIN_ROOT}")
 message(STATUS "Library directory: ${TOOLCHAIN_ROOT}/media/lib")
+
+# Include Rockchip headers
+include_directories(${TOOLCHAIN_ROOT}/media/include)
 
 link_directories(${TOOLCHAIN_ROOT}/media/lib)
 
@@ -53,7 +59,7 @@ target_link_libraries(camera-daemon
     # Rockchip full toolkit (includes RK_MPI_* symbols at runtime)
     ${TOOLCHAIN_ROOT}/media/lib/librockit_full.so
     # Rockchip Media Processing Platform
-    ${TOOLCHAIN_ROOT}/media/lib/librockchip_mpp.so.0
+    ${TOOLCHAIN_ROOT}/media/lib/librockchip_mpp.so
     # Rockchip AIQ (Auto Image Quality)
     ${TOOLCHAIN_ROOT}/media/lib/librkaiq.so
     # Static helper libraries (have uClibc incompatibilities but needed for symbols)

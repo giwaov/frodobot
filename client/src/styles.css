@@ -129,7 +129,10 @@ body {
 }
 
 .map-container,
-.plot-container {
+.plot-container,
+.log-container,
+.camera-container,
+.comms-container {
   width: 100%;
   height: 100%;
   display: none;

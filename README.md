@@ -47,6 +47,37 @@ frodobot.bin API → Go Webserver → WebSocket/HTTP → Dashboard
 - Need frodobot.bin services running
 - Lower update rate is acceptable
 
+## Prerequisites
+
+### Clone with Submodules
+
+This project uses the Earth Rover Mini SDK as a git submodule. When cloning the repository, use the `--recursive` flag:
+
+```bash
+git clone --recursive https://github.com/jleppert/frodobot.git
+```
+
+If you've already cloned without the `--recursive` flag, initialize the submodule:
+
+```bash
+git submodule update --init --recursive
+```
+
+### Update Submodules
+
+To update the earth-rover-mini SDK to the latest version:
+
+```bash
+git submodule update --remote earth-rover-mini
+```
+
+### Build Dependencies
+
+- **Go 1.25+** - For webserver and tools
+- **Node.js 16+** - For TypeScript client build
+- **Docker** - For camera daemon cross-compilation
+- **ADB** - For device deployment
+
 ## Quick Start
 
 ### 1. Build
@@ -782,7 +813,7 @@ adb shell "killall frodobot.sh frodobot.bin"
 
 ### Project Structure
 ```
-frodo/
+frodobot/
 ├── webserver.go          # Main server, HTTP/WebSocket handlers
 ├── ucp.go               # UCP protocol implementation
 ├── ahrs.go              # Madgwick AHRS filter
@@ -793,13 +824,27 @@ frodo/
 ├── hardware.go          # Hardware interface
 ├── websocket.go         # WebSocket connection management
 ├── config.go            # Server configuration
+├── logger.go            # Data logging system
+├── camera_handler.go    # Camera daemon integration
 ├── client/              # TypeScript web application
 │   ├── src/            # TypeScript source files
 │   ├── index.html      # Landing page
 │   ├── dashboard.html  # Dashboard
 │   ├── calibration.html # Calibration tool
 │   └── package.json    # Client dependencies
+├── camera-daemon/       # Camera RTSP streaming daemon
+│   ├── src/            # C++ source files
+│   ├── include/        # Header files
+│   ├── CMakeLists.txt  # Build configuration
+│   └── docker-build.sh # Cross-compilation script
+├── earth-rover-mini/    # Git submodule - Earth Rover SDK
+│   └── Software/Linux/toolchain/  # Rockchip libraries & headers
+├── docs/                # Documentation
+│   ├── comms.md        # Network configuration guide
+│   ├── logging.md      # Data logging documentation
+│   └── camera-system.md # Camera system guide
 ├── Makefile            # Build configuration
+├── .gitmodules         # Git submodule configuration
 └── README.md           # This file
 ```
 
@@ -854,9 +899,15 @@ adb shell "cd /data/apps && ./webserver --direct --debug"
 
 ## References
 
+### Earth Rover SDK
+
+- **SDK Repository (Submodule):** https://github.com/jleppert/earth-rover-mini
 - **UCP Protocol Spec:** `earth-rover-mini/wiki/docs/zh/05-STM32-Control.md`
 - **C Implementation:** `earth-rover-mini/Software/STM32/applications/ucp.h`
 - **Linux Examples:** `earth-rover-mini/Software/Linux/src/Examples/move.cpp`
+- **Camera Daemon Dependencies:** `earth-rover-mini/Software/Linux/toolchain/media/`
+
+### External Documentation
 - **Madgwick Filter:** https://x-io.co.uk/open-source-imu-and-ahrs-algorithms/
 - **NTRIP Protocol:** https://www.use-snip.com/kb/knowledge-base/ntrip-rev1-versus-rev2/
 - **RTCM3 Standard:** https://rtcm.myshopify.com/collections/differential-global-navigation-satellite-dgnss-standards

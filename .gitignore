@@ -1,4 +1,3 @@
-earth-rover-mini/
 *.html
 client/node_modules
 msgpack2json
