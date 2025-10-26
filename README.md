@@ -220,6 +220,250 @@ Response:
 }
 ```
 
+## Remote Access via Tailscale VPN
+
+The rover includes Tailscale VPN for secure remote access from anywhere. Tailscale creates a mesh network that allows you to access your rover's webserver, SSH, and services even when it's behind NAT or roaming between WiFi and LTE networks.
+
+### Features
+
+- **Secure Mesh VPN**: Encrypted WireGuard-based connections
+- **Global Access**: Connect to your rover from anywhere with internet
+- **NAT Traversal**: Works behind firewalls and NAT without port forwarding
+- **Automatic Failover**: Maintains connection when rover switches between WiFi/LTE
+- **Zero Configuration**: Auto-starts on boot, auto-authenticates, self-healing
+- **Integrated Management**: Controlled via webserver-ctl.sh
+
+### Tailscale Network Addresses
+
+Once connected, your rover will have a Tailscale IP address (typically in the 100.x.x.x range):
+
+```bash
+# Check Tailscale status on rover
+adb shell "/data/apps/tailscale-ctl.sh status"
+
+# Example output:
+# 100.77.197.13   rockchip             yourname@ linux   -
+# 100.82.204.12   your-laptop          yourname@ macOS   -
+```
+
+### Accessing the Rover via Tailscale
+
+Once both your workstation and rover are connected to Tailscale:
+
+```bash
+# Web dashboard (replace with your rover's Tailscale IP)
+http://100.77.197.13:3000/dashboard
+
+# API access
+curl http://100.77.197.13:3000/api/status
+
+# WebSocket streaming
+ws://100.77.197.13:3000/ws?hz=25
+```
+
+### Workstation Setup
+
+**Install Tailscale on your workstation:**
+
+**Linux/Ubuntu:**
+```bash
+curl -fsSL https://tailscale.com/install.sh | sh
+sudo tailscale up --accept-routes --ssh
+```
+
+**macOS:**
+```bash
+brew install tailscale
+sudo tailscale up --accept-routes --ssh
+```
+
+**Windows:**
+Download from https://tailscale.com/download
+
+**Verify connection:**
+```bash
+tailscale status
+# Should show your rover in the list
+```
+
+### Rover Configuration
+
+Tailscale is pre-configured on the rover and starts automatically on boot. It's managed by the webserver control script.
+
+**Configuration Files:**
+- `/data/apps/tailscaled` - Tailscale daemon binary
+- `/data/apps/tailscale` - Tailscale CLI binary
+- `/data/apps/tailscale-ctl.sh` - Control script
+- `/data/tailscale/tailscaled.state` - Persistent state
+- `/data/tailscale.log` - Log file
+
+**Manual Control (if needed):**
+```bash
+# Start Tailscale
+adb shell "/data/apps/tailscale-ctl.sh start"
+
+# Stop Tailscale
+adb shell "/data/apps/tailscale-ctl.sh stop"
+
+# Check status
+adb shell "/data/apps/tailscale-ctl.sh status"
+
+# View logs
+adb shell "tail -f /data/tailscale.log"
+```
+
+### Service Integration
+
+Tailscale is automatically managed by the webserver control script:
+
+```bash
+# Start all services (including Tailscale)
+make start
+
+# Or manually:
+adb shell "/data/apps/webserver-ctl.sh start"
+
+# Start with monitoring (auto-restart on crash)
+adb shell "/data/apps/webserver-ctl.sh start --monitor"
+
+# Check all service status (includes Tailscale)
+adb shell "/data/apps/webserver-ctl.sh status"
+```
+
+### Deployment
+
+Tailscale binaries and configuration are deployed via Makefile:
+
+```bash
+# Deploy Tailscale to device
+make deploy-tailscale
+
+# Start Tailscale daemon
+make start-tailscale
+
+# Authenticate (uses pre-configured auth key)
+make up-tailscale AUTHKEY=your-auth-key
+
+# Check status
+make status-tailscale
+
+# View logs
+make logs-tailscale
+```
+
+**All Tailscale commands:**
+- `make deploy-tailscale` - Deploy binaries and control scripts
+- `make start-tailscale` - Start tailscaled daemon
+- `make stop-tailscale` - Stop daemon
+- `make restart-tailscale` - Restart daemon
+- `make status-tailscale` - Check connection status
+- `make up-tailscale` - Authenticate and connect
+- `make down-tailscale` - Disconnect
+- `make logs-tailscale` - View logs
+
+### Technical Details
+
+**Userspace Networking Mode:**
+The rover runs Tailscale in userspace networking mode (`--tun=userspace-networking`) because the kernel lacks CONFIG_TUN support. This mode:
+- Works without kernel TUN/TAP modules
+- Proxies incoming connections to localhost
+- Fully supports HTTP, WebSocket, and SSH access
+- May have slightly higher latency than kernel mode
+
+**System Time Synchronization:**
+The device clock resets to 2021 on boot, which breaks SSL certificate validation. The startup scripts automatically set the time to a valid date (2026-01-01) to enable Tailscale connections. For production use, consider implementing NTP synchronization.
+
+**Auto-Start on Boot:**
+Tailscale starts automatically via `/data/apps/power_lost_test.sh`:
+1. Sets system time to valid date
+2. Starts tailscaled daemon
+3. Waits 3 seconds for initialization
+4. Authenticates using reusable auth key
+5. Connects to Tailscale network
+
+### Troubleshooting
+
+#### Tailscale Not Connecting
+
+**Check daemon status:**
+```bash
+adb shell "/data/apps/tailscale-ctl.sh status"
+```
+
+**Check if daemon is running:**
+```bash
+adb shell "ps | grep tailscaled"
+```
+
+**Check logs for errors:**
+```bash
+adb shell "tail -50 /data/tailscale.log"
+```
+
+**Common issues:**
+
+1. **SSL certificate errors** - System clock is incorrect
+   ```bash
+   # Check current time
+   adb shell "date"
+
+   # Set time manually (done automatically by startup script)
+   adb shell 'date -s "2026-01-01 00:00:00"'
+   ```
+
+2. **Daemon crashes immediately** - Check for OOM (out of memory)
+   ```bash
+   adb shell "free -m"
+   adb shell "dmesg | grep -i oom"
+   ```
+
+3. **Authentication fails** - Auth key may be expired
+   - Generate new auth key in Tailscale admin console
+   - Update TAILSCALE_AUTHKEY in webserver-ctl.sh
+   - Redeploy: `make deploy`
+
+4. **Can't reach rover from workstation** - Workstation not connected
+   ```bash
+   # On workstation, check Tailscale status
+   tailscale status
+
+   # Reconnect if needed
+   sudo tailscale up
+   ```
+
+#### Cannot Access Services via Tailscale
+
+**Test basic connectivity:**
+```bash
+# From workstation, ping rover's Tailscale IP
+ping 100.77.197.13
+
+# Test HTTP
+curl -v http://100.77.197.13:3000/api/status
+```
+
+**Verify services are listening:**
+```bash
+adb shell "netstat -an | grep :3000"
+# Should show: tcp 0 0 0.0.0.0:3000 0.0.0.0:* LISTEN
+```
+
+#### Tailscale Using Too Much Memory
+
+Tailscale uses ~40-50MB RAM in userspace mode. To reduce memory usage:
+- Stop Tailscale when not needed: `make stop-tailscale`
+- Disable auto-start: Remove Tailscale section from power_lost_test.sh
+
+### Network Priority
+
+The rover prioritizes WiFi over LTE for cost efficiency, with automatic failover:
+- **WiFi**: Metric 10 (higher priority, lower cost)
+- **LTE**: Metric 100 (backup, used only when WiFi unavailable)
+- **Self-healing**: Routes checked every 10 seconds, auto-corrected if changed
+- **Fast recovery**: 1-2 second failover time when WiFi drops
+
+Tailscale traffic follows these routing rules automatically, preferring WiFi when available and seamlessly failing over to LTE.
+
 ## API Endpoints
 
 ### Web Pages
