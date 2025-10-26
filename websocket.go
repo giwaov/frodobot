@@ -162,6 +162,38 @@ func getSensorData() (*SensorData, error) {
 	// Add camera system status
 	data.Camera = GetCameraStatusSummary()
 
+	// Add RTK/NTRIP status
+	ntripClientMutex.Lock()
+	if ntripClient != nil {
+		data.RTK = ntripClient.GetStatus()
+	} else {
+		data.RTK = NTRIPStatus{
+			Enabled:   false,
+			Connected: false,
+		}
+	}
+	ntripClientMutex.Unlock()
+
+	// Add logging status
+	logger := GetLogger()
+	statusMap := logger.GetStatus()
+	data.Log = LogStatus{
+		Active:      statusMap["active"].(bool),
+		Paused:      statusMap["paused"].(bool),
+		RecordCount: statusMap["record_count"].(int),
+	}
+	if data.Log.Active {
+		if currentFile, ok := statusMap["current_file"].(string); ok {
+			data.Log.CurrentFile = currentFile
+		}
+		if startTime, ok := statusMap["start_time"].(time.Time); ok {
+			data.Log.StartTime = startTime.Format(time.RFC3339)
+		}
+		if duration, ok := statusMap["duration_seconds"].(float64); ok {
+			data.Log.DurationSecs = duration
+		}
+	}
+
 	return data, nil
 }
 

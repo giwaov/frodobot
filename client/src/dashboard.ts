@@ -7,7 +7,7 @@ import { LogView } from './views/LogView';
 import { CommsView } from './views/CommsView';
 import { WebSocketConnection } from './websocket';
 import { DashboardUI } from './ui';
-import type { SensorData, RTKStatus, OrientationOffsets, OrientationOffsetResponse } from './types';
+import type { SensorData, OrientationOffsets, OrientationOffsetResponse } from './types';
 import './styles.css';
 
 class Dashboard {
@@ -92,16 +92,8 @@ class Dashboard {
     // Start WebSocket connection
     this.wsConnection.connect();
 
-    // Start RTK status updates
-    this.updateRTKStatus();
-    setInterval(() => this.updateRTKStatus(), 5000);
-
     // Setup logging controls
     this.setupLoggingControls();
-
-    // Start logging status updates
-    this.updateLoggingStatus();
-    setInterval(() => this.updateLoggingStatus(), 1000); // Update every second
 
     // Setup camera controls
     this.setupCameraControls();
@@ -130,6 +122,12 @@ class Dashboard {
 
     // Update UI
     this.ui.updateSensorData(data);
+
+    // Update RTK status from WebSocket data
+    this.ui.updateRTKStatus(data.rtk);
+
+    // Update logging status from WebSocket data
+    this.updateLoggingStatusDisplay(data.log);
 
     // Update active view with new data
     this.viewManager.updateData(data);
@@ -268,16 +266,6 @@ class Dashboard {
 
     console.log('Auto-leveled! New offsets:', newOffsets);
     alert(`Auto-Level Complete!\nRoll offset: ${newOffsets.roll.toFixed(1)}°\nPitch offset: ${newOffsets.pitch.toFixed(1)}°`);
-  }
-
-  private async updateRTKStatus(): Promise<void> {
-    try {
-      const response = await fetch('/api/rtk-status');
-      const data: RTKStatus = await response.json();
-      this.ui.updateRTKStatus(data);
-    } catch (error) {
-      console.error('Failed to fetch RTK status:', error);
-    }
   }
 
   private setupMotorControls(): void {
@@ -455,7 +443,7 @@ class Dashboard {
             console.error('Failed to start logging:', data.error);
             alert(`Failed to start logging: ${data.error}`);
           }
-          this.updateLoggingStatus(); // Immediate update
+          // Status will be updated automatically via WebSocket
         } catch (error) {
           console.error('Error starting logging:', error);
           alert('Error starting logging');
@@ -468,12 +456,11 @@ class Dashboard {
     if (pauseBtn) {
       pauseBtn.addEventListener('click', async () => {
         try {
-          // Check if currently paused
-          const statusResponse = await fetch('/api/log/status');
-          const status = await statusResponse.json();
+          // Use latest sensor data to check if currently paused
+          const isPaused = this.latestSensorData?.log.paused || false;
 
           // Toggle between pause and resume
-          const endpoint = status.paused ? '/api/log/resume' : '/api/log/pause';
+          const endpoint = isPaused ? '/api/log/resume' : '/api/log/pause';
           const response = await fetch(endpoint, { method: 'POST' });
           const data = await response.json();
 
@@ -482,9 +469,7 @@ class Dashboard {
             alert(`Failed to pause/resume logging: ${data.error}`);
           }
 
-          // Update button text
-          pauseBtn.textContent = status.paused ? 'Pause' : 'Resume';
-          this.updateLoggingStatus(); // Immediate update
+          // Button text will be updated automatically via WebSocket data
         } catch (error) {
           console.error('Error pausing/resuming logging:', error);
         }
@@ -502,7 +487,7 @@ class Dashboard {
             console.error('Failed to stop logging:', data.error);
             alert(`Failed to stop logging: ${data.error}`);
           }
-          this.updateLoggingStatus(); // Immediate update
+          // Status will be updated automatically via WebSocket
         } catch (error) {
           console.error('Error stopping logging:', error);
           alert('Error stopping logging');
@@ -511,19 +496,30 @@ class Dashboard {
     }
   }
 
-  private async updateLoggingStatus(): Promise<void> {
-    try {
-      const response = await fetch('/api/log/status');
-      const data = await response.json();
-      this.ui.updateLoggingStatus(data);
+  private updateLoggingStatusDisplay(logStatus: import('./types').LogStatus): void {
+    // Convert LogStatus to the format expected by UI
+    const data: any = {
+      active: logStatus.active,
+      paused: logStatus.paused,
+      record_count: logStatus.record_count,
+    };
 
-      // Update pause button text based on state
-      const pauseBtn = document.getElementById('logPause') as HTMLButtonElement;
-      if (pauseBtn && data.active) {
-        pauseBtn.textContent = data.paused ? 'Resume' : 'Pause';
-      }
-    } catch (error) {
-      console.error('Failed to fetch logging status:', error);
+    if (logStatus.current_file) {
+      data.current_file = logStatus.current_file;
+    }
+    if (logStatus.start_time) {
+      data.start_time = logStatus.start_time;
+    }
+    if (logStatus.duration_seconds !== undefined) {
+      data.duration_seconds = logStatus.duration_seconds;
+    }
+
+    this.ui.updateLoggingStatus(data);
+
+    // Update pause button text based on state
+    const pauseBtn = document.getElementById('logPause') as HTMLButtonElement;
+    if (pauseBtn && logStatus.active) {
+      pauseBtn.textContent = logStatus.paused ? 'Resume' : 'Pause';
     }
   }
 

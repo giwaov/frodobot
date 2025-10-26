@@ -82,6 +82,20 @@ type SensorData struct {
 	LTE LTEStatus `json:"lte"` // LTE modem connection status
 	// Camera system status
 	Camera CameraStatusSummary `json:"camera"` // Camera daemon and stream status
+	// RTK status
+	RTK NTRIPStatus `json:"rtk"` // RTK/NTRIP connection status
+	// Logging status
+	Log LogStatus `json:"log"` // Data logging status
+}
+
+// LogStatus contains the current logging state
+type LogStatus struct {
+	Active       bool    `json:"active"`
+	Paused       bool    `json:"paused"`
+	RecordCount  int     `json:"record_count"`
+	CurrentFile  string  `json:"current_file,omitempty"`
+	StartTime    string  `json:"start_time,omitempty"`
+	DurationSecs float64 `json:"duration_seconds,omitempty"`
 }
 
 // Stats tracking

@@ -156,29 +156,22 @@ export class MapView implements View {
   }
 
   /**
-   * Update base station marker from RTK status
+   * Update base station marker from RTK status data
    */
-  private async updateBaseStation(): Promise<void> {
+  private updateBaseStation(rtkData: import('../../types').RTKStatus): void {
     if (!this.map || !this.baseStationMarker) return;
 
-    try {
-      const response = await fetch('/api/rtk-status');
-      const data = await response.json();
-
-      if (data.base_station_found && data.base_station_lat && data.base_station_lon) {
-        this.baseStationMarker.show(
-          data.base_station_lat,
-          data.base_station_lon,
-          {
-            id: data.base_station_id,
-            distance: data.base_station_dist,
-          }
-        );
-      } else {
-        this.baseStationMarker.hide();
-      }
-    } catch (error) {
-      console.error('Failed to fetch RTK status:', error);
+    if (rtkData.base_station_found && rtkData.base_station_lat && rtkData.base_station_lon) {
+      this.baseStationMarker.show(
+        rtkData.base_station_lat,
+        rtkData.base_station_lon,
+        {
+          id: rtkData.base_station_id,
+          distance: rtkData.base_station_dist,
+        }
+      );
+    } else {
+      this.baseStationMarker.hide();
     }
   }
 
@@ -194,15 +187,7 @@ export class MapView implements View {
       }, 100);
     }
 
-    // Start base station updates
-    this.updateBaseStation();
-    const interval = setInterval(() => {
-      if (!this.isActive) {
-        clearInterval(interval);
-        return;
-      }
-      this.updateBaseStation();
-    }, 5000);
+    // Base station updates will come via WebSocket data in onDataUpdate()
   }
 
   public onDeactivate(): void {
@@ -260,6 +245,9 @@ export class MapView implements View {
       this.gpsTrack.addPoint(data.latitude, data.longitude, data.fix_quality);
       this.updateTrackPointCount();
     }
+
+    // Update base station marker from RTK data
+    this.updateBaseStation(data.rtk);
 
     // Center map on rover on first position (optional, can be removed if you want static view)
     if (this.hasInitialPosition && this.map) {

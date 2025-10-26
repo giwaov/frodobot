@@ -69,6 +69,17 @@ export interface SensorData {
   wifi: WiFiStatus;
   lte: LTEStatus;
   camera: CameraStatusSummary;
+  rtk: RTKStatus;
+  log: LogStatus;
+}
+
+export interface LogStatus {
+  active: boolean;
+  paused: boolean;
+  record_count: number;
+  current_file?: string;
+  start_time?: string;
+  duration_seconds?: number;
 }
 
 export interface RTKStatus {
