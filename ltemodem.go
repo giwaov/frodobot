@@ -438,15 +438,16 @@ func getICCID() (string, error) {
 
 // Get IP address from wwan0 interface
 func getLTEIPAddress() string {
-	// Read IP from network interface
-	cmd := exec.Command("ip", "addr", "show", "wwan0")
+	// Read IP from network interface using ifconfig (BusyBox)
+	cmd := exec.Command("ifconfig", "wwan0")
 	output, err := cmd.Output()
 	if err != nil {
 		return ""
 	}
 
-	// Parse IP address
-	re := regexp.MustCompile(`inet\s+(\d+\.\d+\.\d+\.\d+)`)
+	// Parse IP address from ifconfig output
+	// Format: "inet addr:10.56.95.239  Mask:255.255.255.224"
+	re := regexp.MustCompile(`inet addr:(\d+\.\d+\.\d+\.\d+)`)
 	matches := re.FindStringSubmatch(string(output))
 	if len(matches) < 2 {
 		return ""
@@ -459,18 +460,19 @@ func getLTEIPAddress() string {
 func isLTEConnected() bool {
 	// Check if wwan0 has an IP address
 	ip := getLTEIPAddress()
-	if ip == "" {
+	if ip == "" || ip == "0.0.0.0" {
 		return false
 	}
 
-	// Check if there's a default route via wwan0
-	cmd := exec.Command("ip", "route", "show", "dev", "wwan0")
+	// Check if there's a route via wwan0 using BusyBox route command
+	cmd := exec.Command("route", "-n")
 	output, err := cmd.Output()
 	if err != nil {
 		return false
 	}
 
-	return len(output) > 0
+	// Look for any route using wwan0 interface
+	return strings.Contains(string(output), "wwan0")
 }
 
 // Get current LTE status

@@ -115,6 +115,15 @@ func readInterfaceStats(ifName string) NetworkInterfaceStats {
 	// Get IP address using net package
 	stats.IP = getInterfaceIP(ifName)
 
+	// Fix wwan0 operstate: kernel reports "unknown" for cellular interfaces
+	// but if we have an IP and LTE is connected with carrier info, it's actually "up"
+	if ifName == "wwan0" && stats.State == "unknown" {
+		lteStatus := GetCurrentLTEStatus()
+		if lteStatus.Connected && stats.IP != "" && lteStatus.Operator != "" {
+			stats.State = "up"
+		}
+	}
+
 	return stats
 }
 
