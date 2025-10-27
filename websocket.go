@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -12,7 +13,50 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/vmihailenco/msgpack/v5"
 )
+
+// marshalMsgpackWithJSONTags marshals data using JSON struct tags instead of Go field names
+// This allows msgpack to use lowercase field names like "battery" instead of "Battery"
+func marshalMsgpackWithJSONTags(v interface{}) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := msgpack.NewEncoder(&buf)
+	enc.SetCustomStructTag("json") // Use JSON tags instead of msgpack tags
+
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+
+	return buf.Bytes(), nil
+}
+
+// unmarshalMsgpackWithJSONTags unmarshals data using JSON struct tags instead of Go field names
+// This allows msgpack to decode lowercase field names like "type" into Go field "Type"
+func unmarshalMsgpackWithJSONTags(data []byte, v interface{}) error {
+	dec := msgpack.NewDecoder(bytes.NewReader(data))
+	dec.SetCustomStructTag("json") // Use JSON tags instead of msgpack tags
+
+	return dec.Decode(v)
+}
+
+// decodeCommandData decodes cmd.Data (interface{}) into a specific struct
+// This handles the case where cmd.Data was decoded from msgpack as a map[string]interface{}
+func decodeCommandData(data interface{}, target interface{}) error {
+	// If data is nil, just return nil (for commands with no data)
+	if data == nil {
+		return nil
+	}
+
+	// Marshal the data back to msgpack bytes
+	msgpackBytes, err := msgpack.Marshal(data)
+	if err != nil {
+		return fmt.Errorf("failed to marshal command data: %v", err)
+	}
+
+	// Unmarshal into target struct using JSON tags
+	// This ensures lowercase field names in the map match capitalized Go struct fields
+	return unmarshalMsgpackWithJSONTags(msgpackBytes, target)
+}
 
 // getUERE returns User Equivalent Range Error based on fix quality
 // Used to convert HDOP (dimensionless) to horizontal position error in meters
@@ -204,8 +248,8 @@ func processCommand(cmd *Command) CommandResponse {
 	switch cmd.Type {
 	case "ping":
 		// Echo back the ping ID for client-side latency measurement
-		var pingData map[string]interface{}
-		if err := json.Unmarshal(cmd.Data, &pingData); err == nil {
+		// cmd.Data is already decoded as interface{}, just type assert it
+		if pingData, ok := cmd.Data.(map[string]interface{}); ok {
 			// Echo back the ID if provided
 			if id, ok := pingData["id"]; ok {
 				return CommandResponse{
@@ -237,7 +281,7 @@ func processCommand(cmd *Command) CommandResponse {
 	switch cmd.Type {
 	case "motor":
 		var motorCmd MotorCommand
-		if err := json.Unmarshal(cmd.Data, &motorCmd); err != nil {
+		if err := decodeCommandData(cmd.Data, &motorCmd); err != nil {
 			return CommandResponse{Success: false, Error: fmt.Sprintf("Invalid motor command data: %v", err)}
 		}
 		serialPortMutex.Lock()
@@ -250,7 +294,7 @@ func processCommand(cmd *Command) CommandResponse {
 
 	case "lights":
 		var lightsCmd LightsCommand
-		if err := json.Unmarshal(cmd.Data, &lightsCmd); err != nil {
+		if err := decodeCommandData(cmd.Data, &lightsCmd); err != nil {
 			return CommandResponse{Success: false, Error: fmt.Sprintf("Invalid lights command data: %v", err)}
 		}
 		var brightness int16
@@ -337,7 +381,7 @@ func processCommand(cmd *Command) CommandResponse {
 
 	case "imu_write":
 		var imuWrite IMUWriteCommand
-		if err := json.Unmarshal(cmd.Data, &imuWrite); err != nil {
+		if err := decodeCommandData(cmd.Data, &imuWrite); err != nil {
 			return CommandResponse{Success: false, Error: fmt.Sprintf("Invalid IMU write data: %v", err)}
 		}
 		ucpCmd := &UCPIMUWrite{
@@ -358,7 +402,7 @@ func processCommand(cmd *Command) CommandResponse {
 
 	case "mag_write":
 		var magWrite MagWriteCommand
-		if err := json.Unmarshal(cmd.Data, &magWrite); err != nil {
+		if err := decodeCommandData(cmd.Data, &magWrite); err != nil {
 			return CommandResponse{Success: false, Error: fmt.Sprintf("Invalid mag write data: %v", err)}
 		}
 		ucpCmd := &UCPMagWrite{
@@ -479,8 +523,8 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		defer close(done)
 		for {
-			var cmd Command
-			err := conn.ReadJSON(&cmd)
+			// Read binary message from WebSocket
+			messageType, message, err := conn.ReadMessage()
 			if err != nil {
 				if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
 					log.Printf("WebSocket read error: %v", err)
@@ -488,13 +532,34 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 
+			// Only process binary messages (msgpack)
+			if messageType != websocket.BinaryMessage {
+				log.Printf("Ignoring non-binary message type: %d", messageType)
+				continue
+			}
+
+			// Decode msgpack command using JSON tags (client sends lowercase fields)
+			var cmd Command
+			err = unmarshalMsgpackWithJSONTags(message, &cmd)
+			if err != nil {
+				log.Printf("Failed to decode msgpack command: %v", err)
+				continue
+			}
+
 			// Process the command
 			response := processCommand(&cmd)
+
+			// Encode response with msgpack using JSON tags
+			msgpackResponse, err := marshalMsgpackWithJSONTags(response)
+			if err != nil {
+				log.Printf("Failed to encode command response: %v", err)
+				continue
+			}
 
 			// Send response back to client (protected by mutex)
 			writeMutex.Lock()
 			conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-			err = conn.WriteJSON(response)
+			err = conn.WriteMessage(websocket.BinaryMessage, msgpackResponse)
 			writeMutex.Unlock()
 
 			if err != nil {
@@ -524,10 +589,17 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			// Send JSON data over WebSocket (protected by mutex)
+			// Encode data with msgpack using JSON tags
+			msgpackData, err := marshalMsgpackWithJSONTags(data)
+			if err != nil {
+				log.Printf("Failed to encode msgpack: %v", err)
+				continue
+			}
+
+			// Send msgpack binary data over WebSocket (protected by mutex)
 			writeMutex.Lock()
 			conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-			err = conn.WriteJSON(data)
+			err = conn.WriteMessage(websocket.BinaryMessage, msgpackData)
 			writeMutex.Unlock()
 
 			if err != nil {

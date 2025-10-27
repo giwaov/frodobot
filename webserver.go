@@ -108,8 +108,8 @@ type Stats struct{
 
 // Command structures for WebSocket control
 type Command struct {
-	Type string          `json:"type"` // "motor", "keepalive", "imu_start", "imu_end", "mag_start", "mag_end", "imu_write", "mag_write", "imu_read"
-	Data json.RawMessage `json:"data"` // Command-specific data
+	Type string      `json:"type"` // "motor", "keepalive", "imu_start", "imu_end", "mag_start", "mag_end", "imu_write", "mag_write", "imu_read"
+	Data interface{} `json:"data"` // Command-specific data (will be decoded from msgpack/json)
 }
 
 type MotorCommand struct {

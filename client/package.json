@@ -22,6 +22,7 @@
     "vite-plugin-singlefile": "^2.0.2"
   },
   "dependencies": {
+    "@msgpack/msgpack": "^3.1.2",
     "leaflet": "^1.9.4",
     "scichart": "4.0.890",
     "simplify-js": "^1.2.4",

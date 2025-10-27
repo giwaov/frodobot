@@ -24,13 +24,13 @@ export class DashboardUI {
     this.updateGPSCoords(data.latitude, data.longitude, data.altitude);
 
     // Satellites
-    this.updateElement('satellites', data.satellites.toString());
+    this.updateElement('satellites', data.satellites !== null ? data.satellites.toString() : '--');
 
     // Fix Type
-    this.updateFixType(data.fix_quality);
+    this.updateFixType(data.fix_quality !== null ? data.fix_quality : 0);
 
     // HDOP
-    this.updateElement('hdop', data.hdop.toFixed(2));
+    this.updateElement('hdop', data.hdop !== null ? data.hdop.toFixed(2) : '--');
 
     // HPE (Horizontal Position Error)
     this.updateHPE(data.hpe);
@@ -80,38 +80,46 @@ export class DashboardUI {
     }
   }
 
-  private updateBattery(battery: number, voltage: number, current: number, power: number): void {
-    this.updateElement('battery', `${battery}<span class="stat-unit">%</span>`);
-    const batteryBar = document.getElementById('batteryBar');
-    if (batteryBar) {
-      batteryBar.style.width = `${battery}%`;
-      batteryBar.className = 'progress-fill';
-      if (battery < 20) batteryBar.classList.add('danger');
-      else if (battery < 40) batteryBar.classList.add('warning');
+  private updateBattery(battery: number | null, voltage: number | null, current: number | null, power: number | null): void {
+    if (battery !== null) {
+      this.updateElement('battery', `${battery}<span class="stat-unit">%</span>`);
+      const batteryBar = document.getElementById('batteryBar');
+      if (batteryBar) {
+        batteryBar.style.width = `${battery}%`;
+        batteryBar.className = 'progress-fill';
+        if (battery < 20) batteryBar.classList.add('danger');
+        else if (battery < 40) batteryBar.classList.add('warning');
+      }
+    } else {
+      this.updateElement('battery', '--');
     }
 
     // Update voltage, current, power
-    this.updateElement('voltage', voltage ? voltage.toFixed(2) : '--');
-    this.updateElement('current', current ? current.toFixed(2) : '--');
-    this.updateElement('power', power ? power.toFixed(2) : '--');
+    this.updateElement('voltage', voltage !== null ? voltage.toFixed(2) : '--');
+    this.updateElement('current', current !== null ? current.toFixed(2) : '--');
+    this.updateElement('power', power !== null ? power.toFixed(2) : '--');
   }
 
-  private updateGPSSignal(gpsSignal: number): void {
-    const signal = Math.round(gpsSignal);
-    this.updateElement('gpsSignal', `${signal}<span class="stat-unit">%</span>`);
-    const gpsBar = document.getElementById('gpsBar');
-    if (gpsBar) {
-      gpsBar.style.width = `${signal}%`;
-      gpsBar.className = 'progress-fill';
-      if (signal < 20) gpsBar.classList.add('danger');
-      else if (signal < 40) gpsBar.classList.add('warning');
+  private updateGPSSignal(gpsSignal: number | null): void {
+    if (gpsSignal !== null) {
+      const signal = Math.round(gpsSignal);
+      this.updateElement('gpsSignal', `${signal}<span class="stat-unit">%</span>`);
+      const gpsBar = document.getElementById('gpsBar');
+      if (gpsBar) {
+        gpsBar.style.width = `${signal}%`;
+        gpsBar.className = 'progress-fill';
+        if (signal < 20) gpsBar.classList.add('danger');
+        else if (signal < 40) gpsBar.classList.add('warning');
+      }
+    } else {
+      this.updateElement('gpsSignal', '--');
     }
   }
 
-  private updateGPSCoords(lat: number, lon: number, alt: number): void {
-    const latStr = lat ? lat.toFixed(6) : '--';
-    const lonStr = lon ? lon.toFixed(6) : '--';
-    const altStr = alt ? alt.toFixed(1) : '--';
+  private updateGPSCoords(lat: number | null, lon: number | null, alt: number | null): void {
+    const latStr = (lat !== null && lat !== 0) ? lat.toFixed(6) : '--';
+    const lonStr = (lon !== null && lon !== 0) ? lon.toFixed(6) : '--';
+    const altStr = alt !== null ? alt.toFixed(1) : '--';
     this.updateElement('gpsCoords', `Lat: ${latStr}<br>Lon: ${lonStr}<br>Alt: ${altStr}`);
   }
 
@@ -125,12 +133,19 @@ export class DashboardUI {
     }
   }
 
-  private updateHPE(hpe: number): void {
+  private updateHPE(hpe: number | null): void {
     const hpeEl = document.getElementById('hpe');
     const hpeBar = document.getElementById('hpeBar');
     const hpeDesc = document.getElementById('hpeDescription');
 
     if (!hpeEl || !hpeBar || !hpeDesc) return;
+
+    if (hpe === null) {
+      hpeEl.innerHTML = '--';
+      hpeDesc.textContent = 'No data';
+      hpeBar.style.width = '0%';
+      return;
+    }
 
     // Format HPE based on magnitude
     if (hpe < 0.01) {
@@ -161,39 +176,47 @@ export class DashboardUI {
     hpeBar.style.width = `${Math.min(hpePercent, 100)}%`;
   }
 
-  private updateGPSHeading(heading: number, speed: number): void {
+  private updateGPSHeading(heading: number | null, speed: number | null): void {
     // GPS heading (only accurate when moving)
-    const headingStr = heading > 0 ? heading.toFixed(1) + '°' : '--';
+    const headingStr = (heading !== null && heading > 0) ? heading.toFixed(1) + '°' : '--';
     this.updateElement('gpsHeading', headingStr);
 
     // GPS speed (in m/s, convert to km/h for display)
-    const speedKmh = speed * 3.6;
-    const speedStr = speed > 0.1 ? speedKmh.toFixed(1) + ' km/h' : '--';
-    this.updateElement('gpsSpeed', speedStr);
+    if (speed !== null) {
+      const speedKmh = speed * 3.6;
+      const speedStr = speed > 0.1 ? speedKmh.toFixed(1) + ' km/h' : '--';
+      this.updateElement('gpsSpeed', speedStr);
+    } else {
+      this.updateElement('gpsSpeed', '--');
+    }
   }
 
   private updateOdometry(
-    x: number,
-    y: number,
-    thetaDeg: number,
-    linearVel: number,
-    angularVel: number
+    x: number | null,
+    y: number | null,
+    thetaDeg: number | null,
+    linearVel: number | null,
+    angularVel: number | null
   ): void {
     // Position
-    this.updateElement('odomX', x.toFixed(2) + ' m');
-    this.updateElement('odomY', y.toFixed(2) + ' m');
-    this.updateElement('odomTheta', thetaDeg.toFixed(1) + '°');
+    this.updateElement('odomX', x !== null ? x.toFixed(2) + ' m' : '--');
+    this.updateElement('odomY', y !== null ? y.toFixed(2) + ' m' : '--');
+    this.updateElement('odomTheta', thetaDeg !== null ? thetaDeg.toFixed(1) + '°' : '--');
 
     // Velocities
-    const linearVelKmh = linearVel * 3.6; // Convert m/s to km/h
-    this.updateElement('odomLinearVel', linearVelKmh.toFixed(2) + ' km/h');
-    this.updateElement('odomAngularVel', angularVel.toFixed(2) + ' rad/s');
+    if (linearVel !== null) {
+      const linearVelKmh = linearVel * 3.6; // Convert m/s to km/h
+      this.updateElement('odomLinearVel', linearVelKmh.toFixed(2) + ' km/h');
+    } else {
+      this.updateElement('odomLinearVel', '--');
+    }
+    this.updateElement('odomAngularVel', angularVel !== null ? angularVel.toFixed(2) + ' rad/s' : '--');
   }
 
-  private updateOrientation(roll: number, pitch: number, yaw: number): void {
-    this.updateElement('roll', roll.toFixed(1) + '°');
-    this.updateElement('pitch', pitch.toFixed(1) + '°');
-    this.updateElement('yaw', yaw.toFixed(1) + '°');
+  private updateOrientation(roll: number | null, pitch: number | null, yaw: number | null): void {
+    this.updateElement('roll', roll !== null ? roll.toFixed(1) + '°' : '--');
+    this.updateElement('pitch', pitch !== null ? pitch.toFixed(1) + '°' : '--');
+    this.updateElement('yaw', yaw !== null ? yaw.toFixed(1) + '°' : '--');
   }
 
   public updateConnectionStatus(connected: boolean): void {

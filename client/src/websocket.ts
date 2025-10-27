@@ -1,4 +1,21 @@
 import type { SensorData } from './types';
+import { decode, encode } from '@msgpack/msgpack';
+
+// Simple recursive normalization: convert undefined to null throughout the object
+function normalizeSensorData(data: any): any {
+  if (data === undefined) return null;
+  if (data === null || typeof data !== 'object') return data;
+
+  if (Array.isArray(data)) {
+    return data.map(normalizeSensorData);
+  }
+
+  const normalized: any = {};
+  for (const key in data) {
+    normalized[key] = normalizeSensorData(data[key]);
+  }
+  return normalized;
+}
 
 export class WebSocketConnection {
   private ws: WebSocket | null = null;
@@ -38,6 +55,7 @@ export class WebSocketConnection {
     const wsUrl = `${protocol}//${window.location.host}/ws?hz=${this.currentHz}`;
 
     this.ws = new WebSocket(wsUrl);
+    this.ws.binaryType = 'arraybuffer'; // Receive binary data as ArrayBuffer
 
     this.ws.onopen = () => {
       console.log('WebSocket connected');
@@ -55,52 +73,59 @@ export class WebSocketConnection {
     };
 
     this.ws.onmessage = (event) => {
-      const data = JSON.parse(event.data);
+      try {
+        // Decode msgpack binary data (event.data is ArrayBuffer due to binaryType setting)
+        const arrayBuffer = event.data as ArrayBuffer;
+        const data = decode(new Uint8Array(arrayBuffer)) as any;
 
-      // Check if this is a command response (has success/error fields)
-      if ('success' in data || 'error' in data) {
-        // Check if this is a pong response with ID
-        if (data.message === 'pong' && data.data && data.data.id) {
-          const pingId = data.data.id;
-          const sendTime = this.pendingPings.get(pingId);
+        // Check if this is a command response (has success/error fields)
+        if ('success' in data || 'error' in data) {
+          // Check if this is a pong response with ID
+          if (data.message === 'pong' && data.data && data.data.id) {
+            const pingId = data.data.id;
+            const sendTime = this.pendingPings.get(pingId);
 
-          if (sendTime !== undefined) {
-            const latency = Date.now() - sendTime;
-            this.currentLatency = latency;
-            this.onLatencyCallback(latency);
-            this.pendingPings.delete(pingId);
+            if (sendTime !== undefined) {
+              const latency = Date.now() - sendTime;
+              this.currentLatency = latency;
+              this.onLatencyCallback(latency);
+              this.pendingPings.delete(pingId);
+            }
+            return;
+          }
+
+          // Command response - log it (skip logging pings)
+          if (data.message !== 'pong') {
+            if (data.success) {
+              console.log('✓ Command response:', data.message || 'Success');
+            } else {
+              console.error('✗ Command failed:', data.error || 'Unknown error');
+            }
+          }
+
+          // Check for command-specific callbacks
+          if (data.message && data.message.includes('Microphone')) {
+            const callback = this.commandCallbacks.get('test_mic');
+            if (callback) {
+              callback(data);
+              this.commandCallbacks.delete('test_mic');
+            }
+          } else if (data.message && data.message.includes('Speaker')) {
+            const callback = this.commandCallbacks.get('test_speaker');
+            if (callback) {
+              callback(data);
+              this.commandCallbacks.delete('test_speaker');
+            }
           }
           return;
         }
 
-        // Command response - log it (skip logging pings)
-        if (data.message !== 'pong') {
-          if (data.success) {
-            console.log('✓ Command response:', data.message || 'Success');
-          } else {
-            console.error('✗ Command failed:', data.error || 'Unknown error');
-          }
-        }
-
-        // Check for command-specific callbacks
-        if (data.message && data.message.includes('Microphone')) {
-          const callback = this.commandCallbacks.get('test_mic');
-          if (callback) {
-            callback(data);
-            this.commandCallbacks.delete('test_mic');
-          }
-        } else if (data.message && data.message.includes('Speaker')) {
-          const callback = this.commandCallbacks.get('test_speaker');
-          if (callback) {
-            callback(data);
-            this.commandCallbacks.delete('test_speaker');
-          }
-        }
-        return;
+        // Regular sensor data - normalize and pass to callback
+        const normalizedData = normalizeSensorData(data);
+        this.onDataCallback(normalizedData as SensorData);
+      } catch (error) {
+        console.error('Failed to decode msgpack message:', error);
       }
-
-      // Regular sensor data - pass to callback
-      this.onDataCallback(data as SensorData);
     };
 
     this.ws.onerror = (error) => {
@@ -167,7 +192,8 @@ export class WebSocketConnection {
     }
 
     try {
-      this.ws.send(JSON.stringify(command));
+      const msgpackData = encode(command);
+      this.ws.send(msgpackData);
       console.log('Sent command:', type, data);
     } catch (error) {
       console.error('Failed to send command:', error);
@@ -221,7 +247,8 @@ export class WebSocketConnection {
     };
 
     try {
-      this.ws.send(JSON.stringify(command));
+      const msgpackData = encode(command);
+      this.ws.send(msgpackData);
     } catch (error) {
       console.error('Failed to send ping:', error);
       this.pendingPings.delete(pingId);

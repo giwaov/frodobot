@@ -123,11 +123,15 @@ class Dashboard {
     // Update UI
     this.ui.updateSensorData(data);
 
-    // Update RTK status from WebSocket data
-    this.ui.updateRTKStatus(data.rtk);
+    // Update RTK status from WebSocket data (if available)
+    if (data.rtk) {
+      this.ui.updateRTKStatus(data.rtk);
+    }
 
-    // Update logging status from WebSocket data
-    this.updateLoggingStatusDisplay(data.log);
+    // Update logging status from WebSocket data (if available)
+    if (data.log) {
+      this.updateLoggingStatusDisplay(data.log);
+    }
 
     // Update active view with new data
     this.viewManager.updateData(data);
@@ -457,7 +461,7 @@ class Dashboard {
       pauseBtn.addEventListener('click', async () => {
         try {
           // Use latest sensor data to check if currently paused
-          const isPaused = this.latestSensorData?.log.paused || false;
+          const isPaused = this.latestSensorData?.log?.paused || false;
 
           // Toggle between pause and resume
           const endpoint = isPaused ? '/api/log/resume' : '/api/log/pause';

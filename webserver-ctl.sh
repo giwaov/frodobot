@@ -163,20 +163,13 @@ stop_webserver() {
         echo ""
     fi
 
-    if ! is_running; then
-        echo "Web server is not running"
-        rm -f "$PID_FILE"
-        return 0
-    fi
+    # Kill all webserver processes (simpler and more reliable than grep/awk)
+    echo "Stopping web server..."
+    killall -q webserver 2>/dev/null || true
 
-    PID=$(get_pid)
-    echo "Stopping web server (PID: $PID)..."
-
-    kill "$PID" 2>/dev/null
-
-    # Wait up to 5 seconds for graceful shutdown
-    for i in 1 2 3 4 5; do
-        if ! is_running; then
+    # Wait up to 3 seconds for graceful shutdown
+    for i in 1 2 3; do
+        if ! killall -q -0 webserver 2>/dev/null; then
             echo "Web server stopped"
             rm -f "$PID_FILE"
             return 0
@@ -185,11 +178,14 @@ stop_webserver() {
     done
 
     # Force kill if still running
-    echo "Forcing shutdown..."
-    kill -9 "$PID" 2>/dev/null
-    sleep 1
+    if killall -q -0 webserver 2>/dev/null; then
+        echo "Forcing shutdown..."
+        killall -q -9 webserver 2>/dev/null || true
+        sleep 1
+    fi
 
-    if ! is_running; then
+    # Final check
+    if ! killall -q -0 webserver 2>/dev/null; then
         echo "Web server stopped"
         rm -f "$PID_FILE"
         return 0
