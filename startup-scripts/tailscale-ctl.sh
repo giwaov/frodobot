@@ -15,9 +15,23 @@ LOG_FILE="/data/tailscale.log"
 mkdir -p "$STATE_DIR"
 
 start_tailscaled() {
-    if [ -f "$PID_FILE" ] && kill -0 $(cat "$PID_FILE") 2>/dev/null; then
-        echo "tailscaled is already running (PID: $(cat "$PID_FILE"))"
+    # Check if already running by process name (more reliable than PID file)
+    EXISTING_PID=$(ps | grep '/data/apps/tailscaled' | grep -v grep | awk '{print $1}' | head -1)
+
+    if [ -n "$EXISTING_PID" ]; then
+        echo "tailscaled is already running (PID: $EXISTING_PID)"
+        # Update PID file to match reality
+        echo $EXISTING_PID > "$PID_FILE"
         return 0
+    fi
+
+    # Clean up stale PID file if process isn't running
+    if [ -f "$PID_FILE" ]; then
+        OLD_PID=$(cat "$PID_FILE")
+        if ! kill -0 $OLD_PID 2>/dev/null; then
+            echo "Removing stale PID file (PID $OLD_PID no longer exists)"
+            rm -f "$PID_FILE"
+        fi
     fi
 
     echo "Starting tailscaled..."
@@ -78,9 +92,17 @@ stop_tailscaled() {
 }
 
 status_tailscaled() {
-    if [ -f "$PID_FILE" ] && kill -0 $(cat "$PID_FILE") 2>/dev/null; then
-        PID=$(cat "$PID_FILE")
-        echo "tailscaled is running (PID: $PID)"
+    # Check if actually running by process name (more reliable than PID file)
+    RUNNING_PID=$(ps | grep '/data/apps/tailscaled' | grep -v grep | awk '{print $1}' | head -1)
+
+    if [ -n "$RUNNING_PID" ]; then
+        echo "tailscaled is running (PID: $RUNNING_PID)"
+
+        # Update PID file if it's wrong or missing
+        if [ ! -f "$PID_FILE" ] || [ "$(cat "$PID_FILE")" != "$RUNNING_PID" ]; then
+            echo "Updating PID file to match running process"
+            echo $RUNNING_PID > "$PID_FILE"
+        fi
 
         # Show Tailscale status if CLI is available
         if [ -x "$TAILSCALE_BIN" ] && [ -S "$SOCKET" ]; then
@@ -90,6 +112,8 @@ status_tailscaled() {
         return 0
     else
         echo "tailscaled is not running"
+        # Clean up stale PID file
+        rm -f "$PID_FILE"
         return 1
     fi
 }

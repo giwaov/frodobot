@@ -275,6 +275,13 @@ monitor_services() {
     TAILSCALE_FAILURES=0
     MAX_FAILURES=5
 
+    # Give services time to start during boot (wait 30 seconds before monitoring)
+    # This prevents false failures during initial startup
+    BOOT_GRACE_PERIOD=30
+    log_monitor "Waiting ${BOOT_GRACE_PERIOD}s for services to stabilize after boot..."
+    sleep $BOOT_GRACE_PERIOD
+    log_monitor "Grace period complete - starting active monitoring"
+
     while true; do
         RESTART_NEEDED=0
 
@@ -288,6 +295,9 @@ monitor_services() {
 
                 start_webserver >> "$MONITOR_LOG" 2>&1
 
+                # Wait a moment for service to stabilize
+                sleep 3
+
                 if is_running; then
                     log_monitor "Web server restarted successfully"
                     WEBSERVER_FAILURES=0
@@ -295,13 +305,13 @@ monitor_services() {
                     log_monitor "ERROR: Failed to restart web server"
                 fi
             else
-                log_monitor "CRITICAL: Web server failed $MAX_FAILURES times, giving up"
-                log_monitor "Manual intervention required - monitor stopping"
-                exit 1
+                log_monitor "CRITICAL: Web server failed $MAX_FAILURES times, continuing to monitor other services"
+                # Don't exit - keep monitoring other services
             fi
         else
             # Reset failure counter if running
             if [ "$WEBSERVER_FAILURES" -gt 0 ]; then
+                log_monitor "Web server recovered (was at $WEBSERVER_FAILURES failures)"
                 WEBSERVER_FAILURES=0
             fi
         fi
@@ -369,18 +379,19 @@ monitor_services() {
                     log_monitor "CRASH DETECTED: Tailscale not running (failure $TAILSCALE_FAILURES/$MAX_FAILURES)"
                     log_monitor "Restarting Tailscale..."
 
-                    # Fix system time first
+                    # Fix system time first (device clock may have drifted)
                     date -s "2026-01-01 00:00:00" >> "$MONITOR_LOG" 2>&1 || true
 
                     "$TAILSCALE_CTL" start >> "$MONITOR_LOG" 2>&1
-                    sleep 2
+                    sleep 3
 
                     # Re-authenticate
                     if [ -n "$TAILSCALE_AUTHKEY" ]; then
                         "$TAILSCALE_CTL" up --authkey="$TAILSCALE_AUTHKEY" >> "$MONITOR_LOG" 2>&1 &
                     fi
 
-                    sleep 3
+                    # Wait for connection to establish
+                    sleep 5
 
                     if "$TAILSCALE_CTL" status > /dev/null 2>&1; then
                         log_monitor "Tailscale restarted successfully"
@@ -389,10 +400,12 @@ monitor_services() {
                         log_monitor "ERROR: Failed to restart Tailscale"
                     fi
                 else
-                    log_monitor "CRITICAL: Tailscale failed $MAX_FAILURES times, giving up"
+                    log_monitor "CRITICAL: Tailscale failed $MAX_FAILURES times, continuing to monitor other services"
+                    # Don't give up - keep monitoring other services
                 fi
             else
                 if [ "$TAILSCALE_FAILURES" -gt 0 ]; then
+                    log_monitor "Tailscale recovered (was at $TAILSCALE_FAILURES failures)"
                     TAILSCALE_FAILURES=0
                 fi
             fi
