@@ -294,7 +294,6 @@ void IpcServer::handleCameraGetStatus(const JsonRpcRequest& req, JsonRpcResponse
     const int widths[4] = {1920, 720, 1920, 720};
     const int heights[4] = {1080, 576, 1080, 576};
     const int fps[4] = {30, 30, 30, 30};
-    const int bitrates[4] = {4096, 1536, 4096, 1536};
 
     // Create JSON response
     cJSON *root = cJSON_CreateObject();
@@ -308,6 +307,9 @@ void IpcServer::handleCameraGetStatus(const JsonRpcRequest& req, JsonRpcResponse
         uint64_t frames = rtsp_mgr_->getFramesSent(i);
         uint64_t bytes = rtsp_mgr_->getBytesSent(i);
 
+        // Get actual current bitrate from encoder
+        int bitrate_kbps = cam_mgr_->getBitrateForChannel(i);
+
         // Handle NaN/Inf case
         if (!isfinite(data_rate)) {
             data_rate = 0.0;
@@ -320,7 +322,7 @@ void IpcServer::handleCameraGetStatus(const JsonRpcRequest& req, JsonRpcResponse
         cJSON_AddNumberToObject(stream, "width", widths[i]);
         cJSON_AddNumberToObject(stream, "height", heights[i]);
         cJSON_AddNumberToObject(stream, "fps", fps[i]);
-        cJSON_AddNumberToObject(stream, "bitrate_kbps", bitrates[i]);
+        cJSON_AddNumberToObject(stream, "bitrate_kbps", bitrate_kbps);
         cJSON_AddNumberToObject(stream, "data_rate_kbps", data_rate);
         cJSON_AddNumberToObject(stream, "frames_sent", (double)frames);
         cJSON_AddNumberToObject(stream, "bytes_sent", (double)bytes);

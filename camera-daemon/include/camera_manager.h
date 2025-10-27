@@ -71,6 +71,10 @@ public:
     // Returns true on success, false on failure
     bool setBitrate(int camera_id, int bitrate_kbps);
 
+    // Get current bitrate for a stream channel (0-3)
+    // Returns bitrate in kbps, or 0 if invalid channel
+    int getBitrateForChannel(int channel_id) const;
+
 private:
     // Initialize ISP for both cameras
     bool initISP();

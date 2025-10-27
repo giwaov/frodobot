@@ -116,6 +116,12 @@ export class WebSocketConnection {
               callback(data);
               this.commandCallbacks.delete('test_speaker');
             }
+          } else if (data.message && data.message.includes('bitrate')) {
+            const callback = this.commandCallbacks.get('set_bitrate');
+            if (callback) {
+              callback(data);
+              this.commandCallbacks.delete('set_bitrate');
+            }
           }
           return;
         }

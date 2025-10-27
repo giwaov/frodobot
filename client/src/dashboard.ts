@@ -77,6 +77,9 @@ class Dashboard {
       (latency) => this.ui.updateLatency(latency)
     );
 
+    // Pass WebSocket connection to CameraView for bitrate control
+    this.cameraView.setWebSocketConnection(this.wsConnection);
+
     // Setup controls
     this.setupControls();
 

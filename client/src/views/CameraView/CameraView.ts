@@ -1,5 +1,6 @@
 import { View } from '../View';
 import { SensorData } from '../../types';
+import { WebSocketConnection } from '../../websocket';
 
 /**
  * Camera view for RTSP stream selection and display
@@ -7,6 +8,7 @@ import { SensorData } from '../../types';
  */
 export class CameraView implements View {
   private container: HTMLElement;
+  private wsConnection: WebSocketConnection | null = null;
   private isActive = false;
   private selectedCamera: 'front' | 'rear' = 'front';
   private selectedQuality: 'hd' | 'sd' = 'sd';
@@ -91,6 +93,43 @@ export class CameraView implements View {
           <div id="stream-info" style="margin-top: 10px; padding: 10px; background: rgba(102, 126, 234, 0.1); border-left: 3px solid #667eea; border-radius: 4px; color: #e0e0e0; font-size: 13px;">
             <strong>Front Camera</strong> - 720×576 @ 30 FPS (H.265, ~1.5 Mbps)
           </div>
+
+          <!-- Bitrate Control -->
+          <div style="margin-top: 15px;">
+            <label style="display: block; color: #a0a0a0; font-size: 14px; margin-bottom: 8px; font-weight: 500;">
+              Bitrate Control
+            </label>
+            <div style="display: flex; gap: 10px; margin-bottom: 10px;">
+              <button class="bitrate-preset-btn" data-bitrate="256"
+                style="flex: 1; padding: 8px 12px; background: #1e293b; color: #a0a0a0; border: 1px solid #334155; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 500; transition: all 0.2s;">
+                LTE Low<br><span style="font-size: 10px; opacity: 0.7;">256 kbps</span>
+              </button>
+              <button class="bitrate-preset-btn" data-bitrate="512"
+                style="flex: 1; padding: 8px 12px; background: #1e293b; color: #a0a0a0; border: 1px solid #334155; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 500; transition: all 0.2s;">
+                LTE<br><span style="font-size: 10px; opacity: 0.7;">512 kbps</span>
+              </button>
+              <button class="bitrate-preset-btn" data-bitrate="1024"
+                style="flex: 1; padding: 8px 12px; background: #1e293b; color: #a0a0a0; border: 1px solid #334155; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 500; transition: all 0.2s;">
+                WiFi Low<br><span style="font-size: 10px; opacity: 0.7;">1024 kbps</span>
+              </button>
+              <button class="bitrate-preset-btn" data-bitrate="4096"
+                style="flex: 1; padding: 8px 12px; background: #1e293b; color: #a0a0a0; border: 1px solid #334155; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 500; transition: all 0.2s;">
+                WiFi HD<br><span style="font-size: 10px; opacity: 0.7;">4096 kbps</span>
+              </button>
+            </div>
+            <div style="display: flex; gap: 10px; align-items: center;">
+              <input type="range" id="bitrate-slider" min="100" max="8000" value="1024" step="100"
+                style="flex: 1; height: 6px; background: #334155; border-radius: 3px; outline: none; cursor: pointer;">
+              <span id="bitrate-value" style="min-width: 80px; color: #60a5fa; font-size: 13px; font-weight: 600;">1024 kbps</span>
+              <button id="set-bitrate-btn"
+                style="padding: 8px 16px; background: #059669; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 500; white-space: nowrap; transition: background 0.2s;">
+                Apply
+              </button>
+            </div>
+            <div id="bitrate-status" style="margin-top: 8px; padding: 6px 10px; background: rgba(6, 95, 70, 0.2); border-left: 3px solid #059669; border-radius: 4px; color: #4ade80; font-size: 11px; display: none;">
+              Current: <span id="current-bitrate">-</span> kbps
+            </div>
+          </div>
         </div>
 
         <!-- MSE Video Player (lower latency than WebRTC) -->
@@ -154,6 +193,109 @@ export class CameraView implements View {
     const vlcBtn = this.container.querySelector('#open-vlc-btn') as HTMLButtonElement;
     vlcBtn?.addEventListener('click', () => {
       this.openInVLC();
+    });
+
+    // Bitrate slider
+    const bitrateSlider = this.container.querySelector('#bitrate-slider') as HTMLInputElement;
+    const bitrateValue = this.container.querySelector('#bitrate-value') as HTMLElement;
+    bitrateSlider?.addEventListener('input', () => {
+      if (bitrateValue) {
+        bitrateValue.textContent = `${bitrateSlider.value} kbps`;
+      }
+    });
+
+    // Bitrate preset buttons
+    const presetBtns = this.container.querySelectorAll('.bitrate-preset-btn');
+    presetBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        const bitrate = (btn as HTMLElement).getAttribute('data-bitrate');
+        if (bitrate && bitrateSlider && bitrateValue) {
+          bitrateSlider.value = bitrate;
+          bitrateValue.textContent = `${bitrate} kbps`;
+        }
+      });
+    });
+
+    // Apply bitrate button
+    const setBitrateBtn = this.container.querySelector('#set-bitrate-btn') as HTMLButtonElement;
+    setBitrateBtn?.addEventListener('click', () => {
+      this.setBitrate();
+    });
+  }
+
+  public setWebSocketConnection(ws: WebSocketConnection): void {
+    this.wsConnection = ws;
+  }
+
+  private setBitrate(): void {
+    if (!this.wsConnection) {
+      console.error('WebSocket connection not available');
+      alert('WebSocket connection not available. Please refresh the page.');
+      return;
+    }
+
+    const bitrateSlider = this.container.querySelector('#bitrate-slider') as HTMLInputElement;
+    const setBitrateBtn = this.container.querySelector('#set-bitrate-btn') as HTMLButtonElement;
+    const bitrateStatus = this.container.querySelector('#bitrate-status') as HTMLElement;
+    const currentBitrate = this.container.querySelector('#current-bitrate') as HTMLElement;
+
+    if (!bitrateSlider) {
+      return;
+    }
+
+    const bitrateKbps = parseInt(bitrateSlider.value);
+    const cameraId = this.selectedCamera === 'front' ? 0 : 1;
+
+    // Disable button during request
+    if (setBitrateBtn) {
+      setBitrateBtn.disabled = true;
+      setBitrateBtn.textContent = 'Applying...';
+    }
+
+    // Send command to server
+    this.wsConnection.sendCommand('set_bitrate', {
+      camera_id: cameraId,
+      bitrate_kbps: bitrateKbps
+    }, (response: any) => {
+      // Re-enable button
+      if (setBitrateBtn) {
+        setBitrateBtn.disabled = false;
+        setBitrateBtn.textContent = 'Apply';
+      }
+
+      if (response.success) {
+        console.log('Bitrate changed successfully:', response.message);
+
+        // Show success status
+        if (bitrateStatus && currentBitrate) {
+          currentBitrate.textContent = bitrateKbps.toString();
+          bitrateStatus.style.display = 'block';
+          bitrateStatus.style.background = 'rgba(6, 95, 70, 0.2)';
+          bitrateStatus.style.borderColor = '#059669';
+          bitrateStatus.style.color = '#4ade80';
+        }
+
+        // Show visual feedback on button
+        const originalBg = setBitrateBtn?.style.background;
+        if (setBitrateBtn) {
+          setBitrateBtn.style.background = '#4ade80';
+          setTimeout(() => {
+            setBitrateBtn.style.background = originalBg || '#059669';
+          }, 1000);
+        }
+      } else {
+        console.error('Failed to change bitrate:', response.error);
+        alert(`Failed to change bitrate: ${response.error}`);
+
+        // Show error status
+        if (bitrateStatus) {
+          bitrateStatus.style.display = 'block';
+          bitrateStatus.style.background = 'rgba(127, 29, 29, 0.2)';
+          bitrateStatus.style.borderColor = '#dc2626';
+          bitrateStatus.style.color = '#f87171';
+          bitrateStatus.innerHTML = `Error: ${response.error}`;
+        }
+      }
     });
   }
 
@@ -306,10 +448,23 @@ export class CameraView implements View {
   }
 
   public onDataUpdate(data: SensorData): void {
-    // Could update stream status based on camera telemetry
-    // For now, camera view doesn't need real-time sensor updates
-    if (data.camera && this.isActive) {
-      // Future: Show daemon status, active streams, data rate, etc.
+    // Update current bitrate from telemetry
+    if (data.camera && data.camera.streams && this.isActive) {
+      const cameraId = this.selectedCamera === 'front' ? 0 : 1;
+
+      // Find the main stream for the selected camera (camera 0 = streams 0,1; camera 1 = streams 2,3)
+      const mainStreamId = cameraId * 2;
+      const stream = data.camera.streams.find(s => s.id === mainStreamId);
+
+      if (stream && stream.bitrate_kbps) {
+        const currentBitrate = this.container.querySelector('#current-bitrate') as HTMLElement;
+        const bitrateStatus = this.container.querySelector('#bitrate-status') as HTMLElement;
+
+        if (currentBitrate && bitrateStatus) {
+          currentBitrate.textContent = stream.bitrate_kbps.toString();
+          bitrateStatus.style.display = 'block';
+        }
+      }
     }
   }
 

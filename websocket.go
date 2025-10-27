@@ -443,6 +443,55 @@ func processCommand(cmd *Command) CommandResponse {
 
 		return CommandResponse{Success: true, Message: "Calibration data read from /data/imu.json"}
 
+	case "set_bitrate":
+		var bitrateCmd SetBitrateCommand
+		if err := decodeCommandData(cmd.Data, &bitrateCmd); err != nil {
+			return CommandResponse{Success: false, Error: fmt.Sprintf("Invalid set_bitrate command data: %v", err)}
+		}
+
+		// Validate camera ID
+		if bitrateCmd.CameraID < 0 || bitrateCmd.CameraID > 1 {
+			return CommandResponse{Success: false, Error: fmt.Sprintf("Invalid camera_id: %d (must be 0 or 1)", bitrateCmd.CameraID)}
+		}
+
+		// Validate bitrate range
+		if bitrateCmd.BitrateKbps < 100 || bitrateCmd.BitrateKbps > 20000 {
+			return CommandResponse{Success: false, Error: fmt.Sprintf("Invalid bitrate_kbps: %d (must be 100-20000)", bitrateCmd.BitrateKbps)}
+		}
+
+		// Get camera client
+		if cameraManager == nil {
+			return CommandResponse{Success: false, Error: "Camera manager not initialized"}
+		}
+
+		client := cameraManager.GetClient()
+
+		// Try to connect if not already connected
+		if !client.IsConnected() {
+			if err := client.Connect(); err != nil {
+				return CommandResponse{Success: false, Error: fmt.Sprintf("Camera daemon not available: %v", err)}
+			}
+		}
+
+		// Send bitrate change command to camera daemon
+		if err := client.SetBitrate(bitrateCmd.CameraID, bitrateCmd.BitrateKbps); err != nil {
+			return CommandResponse{Success: false, Error: fmt.Sprintf("Failed to set bitrate: %v", err)}
+		}
+
+		cameraName := "front"
+		if bitrateCmd.CameraID == 1 {
+			cameraName = "rear"
+		}
+
+		return CommandResponse{
+			Success: true,
+			Message: fmt.Sprintf("Set %s camera bitrate to %d kbps", cameraName, bitrateCmd.BitrateKbps),
+			Data: map[string]interface{}{
+				"camera_id":    bitrateCmd.CameraID,
+				"bitrate_kbps": bitrateCmd.BitrateKbps,
+			},
+		}
+
 	default:
 		return CommandResponse{
 			Success: false,

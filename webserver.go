@@ -108,7 +108,7 @@ type Stats struct{
 
 // Command structures for WebSocket control
 type Command struct {
-	Type string      `json:"type"` // "motor", "keepalive", "imu_start", "imu_end", "mag_start", "mag_end", "imu_write", "mag_write", "imu_read"
+	Type string      `json:"type"` // "motor", "keepalive", "imu_start", "imu_end", "mag_start", "mag_end", "imu_write", "mag_write", "imu_read", "set_bitrate"
 	Data interface{} `json:"data"` // Command-specific data (will be decoded from msgpack/json)
 }
 
@@ -140,6 +140,11 @@ type MagWriteCommand struct {
 	MagBiasX uint16 `json:"magBiasX"`
 	MagBiasY uint16 `json:"magBiasY"`
 	MagBiasZ uint16 `json:"magBiasZ"`
+}
+
+type SetBitrateCommand struct {
+	CameraID    int `json:"camera_id"`    // 0=front, 1=rear
+	BitrateKbps int `json:"bitrate_kbps"` // 100-20000 kbps
 }
 
 type CommandResponse struct {
