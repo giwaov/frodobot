@@ -235,6 +235,8 @@ void IpcServer::handleRequest(const JsonRpcRequest& req, JsonRpcResponse& resp) 
         handleCameraGetStatus(req, resp);
     } else if (req.method == "camera.get_metrics") {
         handleCameraGetMetrics(req, resp);
+    } else if (req.method == "camera.set_bitrate") {
+        handleCameraSetBitrate(req, resp);
     } else if (req.method == "server.shutdown") {
         handleServerShutdown(req, resp);
     } else {
@@ -478,6 +480,36 @@ std::string IpcServer::escapeJson(const std::string& str) {
     buffer[len] = '\0';
 
     return std::string(buffer);
+}
+
+// Handle camera.set_bitrate request
+void IpcServer::handleCameraSetBitrate(const JsonRpcRequest& req, JsonRpcResponse& resp) {
+    // Extract parameters
+    int camera_id = extractJsonInt(req.params, "camera_id", -1);
+    int bitrate_kbps = extractJsonInt(req.params, "bitrate_kbps", -1);
+
+    if (camera_id < 0 || camera_id > 1) {
+        resp.error = "{\"code\":-32602,\"message\":\"Invalid camera_id (must be 0 or 1)\"}";
+        return;
+    }
+
+    if (bitrate_kbps < 100 || bitrate_kbps > 20000) {
+        resp.error = "{\"code\":-32602,\"message\":\"Invalid bitrate_kbps (must be 100-20000)\"}";
+        return;
+    }
+
+    // Call camera manager to change bitrate
+    bool success = cam_mgr_->setBitrate(camera_id, bitrate_kbps);
+
+    if (success) {
+        char buffer[256];
+        snprintf(buffer, sizeof(buffer),
+                 "{\"status\":\"ok\",\"camera_id\":%d,\"bitrate_kbps\":%d}",
+                 camera_id, bitrate_kbps);
+        resp.result = buffer;
+    } else {
+        resp.error = "{\"code\":-32000,\"message\":\"Failed to set bitrate\"}";
+    }
 }
 
 } // namespace frodo

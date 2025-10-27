@@ -68,6 +68,7 @@ private:
     void handleCameraStop(const JsonRpcRequest& req, JsonRpcResponse& resp);
     void handleCameraGetStatus(const JsonRpcRequest& req, JsonRpcResponse& resp);
     void handleCameraGetMetrics(const JsonRpcRequest& req, JsonRpcResponse& resp);
+    void handleCameraSetBitrate(const JsonRpcRequest& req, JsonRpcResponse& resp);
     void handleServerShutdown(const JsonRpcRequest& req, JsonRpcResponse& resp);
 
     // Helper functions for JSON parsing

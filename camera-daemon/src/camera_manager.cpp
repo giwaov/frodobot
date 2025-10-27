@@ -543,4 +543,87 @@ void CameraManager::processStream(int channel_id, SAMPLE_VENC_CTX_S* venc_ctx) {
     printf("Stream thread %d stopped\n", channel_id);
 }
 
+// Change bitrate dynamically for a specific camera
+bool CameraManager::setBitrate(int camera_id, int bitrate_kbps) {
+    if (!running_) {
+        fprintf(stderr, "Cannot change bitrate: camera not running\n");
+        return false;
+    }
+
+    if (camera_id < 0 || camera_id > 1) {
+        fprintf(stderr, "Invalid camera_id: %d (must be 0 or 1)\n", camera_id);
+        return false;
+    }
+
+    if (bitrate_kbps < 100 || bitrate_kbps > 20000) {
+        fprintf(stderr, "Invalid bitrate: %d kbps (must be 100-20000)\n", bitrate_kbps);
+        return false;
+    }
+
+    // Each camera has 2 channels: main (HD) and sub (SD)
+    // Camera 0: channels 0 and 1
+    // Camera 1: channels 2 and 3
+    int main_channel = camera_id * 2;
+    int sub_channel = camera_id * 2 + 1;
+
+    printf("Changing bitrate for camera %d to %d kbps...\n", camera_id, bitrate_kbps);
+
+    // Calculate sub-stream bitrate (proportional to resolution)
+    // Sub stream is typically 720x576, main is 1920x1080
+    // Ratio: (720*576) / (1920*1080) ≈ 0.2
+    int sub_bitrate_kbps = bitrate_kbps / 5;  // 20% of main bitrate
+
+    // Change main stream bitrate
+    VENC_RC_PARAM_S rcParam;
+    memset(&rcParam, 0, sizeof(rcParam));
+
+    RK_S32 ret = RK_MPI_VENC_GetRcParam(main_channel, &rcParam);
+    if (ret != RK_SUCCESS) {
+        fprintf(stderr, "RK_MPI_VENC_GetRcParam failed for channel %d: %d\n", main_channel, ret);
+        return false;
+    }
+
+    // Update bitrate in RC params (for H.265 CBR mode)
+    // Set target bitrate with 10% tolerance
+    rcParam.stParamH265Cbr.u32BitRate = bitrate_kbps;
+    rcParam.stParamH265Cbr.u32MaxBitRate = bitrate_kbps * 11 / 10;  // +10%
+    rcParam.stParamH265Cbr.u32MinBitRate = bitrate_kbps * 9 / 10;   // -10%
+
+    ret = RK_MPI_VENC_SetRcParam(main_channel, &rcParam);
+    if (ret != RK_SUCCESS) {
+        fprintf(stderr, "RK_MPI_VENC_SetRcParam failed for channel %d: %d\n", main_channel, ret);
+        return false;
+    }
+
+    printf("  Main stream (channel %d): %d kbps\n", main_channel, bitrate_kbps);
+
+    // Change sub stream bitrate
+    memset(&rcParam, 0, sizeof(rcParam));
+    ret = RK_MPI_VENC_GetRcParam(sub_channel, &rcParam);
+    if (ret != RK_SUCCESS) {
+        fprintf(stderr, "RK_MPI_VENC_GetRcParam failed for channel %d: %d\n", sub_channel, ret);
+        // Don't fail entirely - main stream bitrate was changed successfully
+        return true;
+    }
+
+    rcParam.stParamH265Cbr.u32BitRate = sub_bitrate_kbps;
+    rcParam.stParamH265Cbr.u32MaxBitRate = sub_bitrate_kbps * 11 / 10;
+    rcParam.stParamH265Cbr.u32MinBitRate = sub_bitrate_kbps * 9 / 10;
+
+    ret = RK_MPI_VENC_SetRcParam(sub_channel, &rcParam);
+    if (ret != RK_SUCCESS) {
+        fprintf(stderr, "RK_MPI_VENC_SetRcParam failed for channel %d: %d\n", sub_channel, ret);
+        // Don't fail entirely - main stream bitrate was changed successfully
+        return true;
+    }
+
+    printf("  Sub stream (channel %d): %d kbps\n", sub_channel, sub_bitrate_kbps);
+
+    // Update stored configuration
+    config_.cameras[camera_id].bitrate = bitrate_kbps;
+
+    printf("Bitrate changed successfully for camera %d\n", camera_id);
+    return true;
+}
+
 } // namespace frodo

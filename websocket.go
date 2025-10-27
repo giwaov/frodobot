@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -472,6 +473,18 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Close()
+
+	// Set TCP_NODELAY to minimize latency for telemetry data
+	// This prioritizes low latency over throughput (perfect for telemetry)
+	if tcpConn, ok := conn.UnderlyingConn().(*net.TCPConn); ok {
+		if err := tcpConn.SetNoDelay(true); err != nil {
+			log.Printf("Warning: Failed to set TCP_NODELAY: %v", err)
+		}
+		// Set smaller send buffer to reduce queuing delay
+		if err := tcpConn.SetWriteBuffer(8192); err != nil {
+			log.Printf("Warning: Failed to set write buffer: %v", err)
+		}
+	}
 
 	// Register this connection
 	wsConnectionsMutex.Lock()
