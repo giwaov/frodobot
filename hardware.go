@@ -182,33 +182,27 @@ func handleCalibrationRequest(port io.Writer) {
 		return
 	}
 
-	// Send IMU calibration (0x06)
+	// Send combined calibration data response (0x08)
+	// STM32 expects a single 0x08 response packet, not separate 0x06 and 0x07 packets
 	serialPortMutex.Lock()
-	imuCmd := &UCPIMUWrite{
+	calResponse := &UCPCalibrationData{
+		ErrorCode: 0, // 0 = success
 		AccBiasX:  uint16(imuCal.AX),
 		AccBiasY:  uint16(imuCal.AY),
 		AccBiasZ:  uint16(imuCal.AZ),
 		GyroBiasX: uint16(imuCal.GX),
 		GyroBiasY: uint16(imuCal.GY),
 		GyroBiasZ: uint16(imuCal.GZ),
+		MagBiasX:  uint16(imuCal.MX),
+		MagBiasY:  uint16(imuCal.MY),
+		MagBiasZ:  uint16(imuCal.MZ),
 	}
-	if err := WriteIMUCalibration(port, imuCmd); err != nil {
-		log.Printf("Failed to send IMU calibration: %v", err)
+	if err := WriteCalibrationData(port, calResponse); err != nil {
+		log.Printf("Failed to send calibration response: %v", err)
 	} else {
-		log.Printf("Sent IMU calibration to STM32: acc=[%d,%d,%d] gyro=[%d,%d,%d]",
-			imuCal.AX, imuCal.AY, imuCal.AZ, imuCal.GX, imuCal.GY, imuCal.GZ)
-	}
-
-	// Send magnetometer calibration (0x07)
-	magCmd := &UCPMagWrite{
-		MagBiasX: uint16(imuCal.MX),
-		MagBiasY: uint16(imuCal.MY),
-		MagBiasZ: uint16(imuCal.MZ),
-	}
-	if err := WriteMagCalibration(port, magCmd); err != nil {
-		log.Printf("Failed to send mag calibration: %v", err)
-	} else {
-		log.Printf("Sent mag calibration to STM32: mag=[%d,%d,%d]",
+		log.Printf("Sent calibration to STM32: acc=[%d,%d,%d] gyro=[%d,%d,%d] mag=[%d,%d,%d]",
+			imuCal.AX, imuCal.AY, imuCal.AZ,
+			imuCal.GX, imuCal.GY, imuCal.GZ,
 			imuCal.MX, imuCal.MY, imuCal.MZ)
 	}
 	serialPortMutex.Unlock()

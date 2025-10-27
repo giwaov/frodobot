@@ -573,6 +573,22 @@ func WriteIMUMagRead(port io.Writer) error {
 	return writeUCPPacket(port, UCP_IMUMAG_READ, nil)
 }
 
+// WriteCalibrationData sends calibration data response (ID 0x08)
+func WriteCalibrationData(port io.Writer, data *UCPCalibrationData) error {
+	payload := make([]byte, 19)
+	payload[0] = data.ErrorCode
+	binary.LittleEndian.PutUint16(payload[1:3], data.AccBiasX)
+	binary.LittleEndian.PutUint16(payload[3:5], data.AccBiasY)
+	binary.LittleEndian.PutUint16(payload[5:7], data.AccBiasZ)
+	binary.LittleEndian.PutUint16(payload[7:9], data.GyroBiasX)
+	binary.LittleEndian.PutUint16(payload[9:11], data.GyroBiasY)
+	binary.LittleEndian.PutUint16(payload[11:13], data.GyroBiasZ)
+	binary.LittleEndian.PutUint16(payload[13:15], data.MagBiasX)
+	binary.LittleEndian.PutUint16(payload[15:17], data.MagBiasY)
+	binary.LittleEndian.PutUint16(payload[17:19], data.MagBiasZ)
+	return writeUCPPacket(port, UCP_IMUMAG_READ, payload)
+}
+
 // WriteIMUCalibrationAck sends acknowledgment for received IMU calibration (ID 0x06 + error code)
 func WriteIMUCalibrationAck(port io.Writer, errorCode uint8) error {
 	payload := []byte{errorCode}
