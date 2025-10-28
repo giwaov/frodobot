@@ -66,6 +66,15 @@ public:
     // Get the MPI context (for internal use)
     MpiContext* getContext() { return ctx_; }
 
+    // Change bitrate dynamically for a specific camera (0=front, 1=rear)
+    // bitrate_kbps: new bitrate in kilobits per second
+    // Returns true on success, false on failure
+    bool setBitrate(int camera_id, int bitrate_kbps);
+
+    // Get current bitrate for a stream channel (0-3)
+    // Returns bitrate in kbps, or 0 if invalid channel
+    int getBitrateForChannel(int channel_id) const;
+
 private:
     // Initialize ISP for both cameras
     bool initISP();

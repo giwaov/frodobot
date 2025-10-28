@@ -1,12 +1,20 @@
 import { View } from '../View';
 import { SensorData } from '../../types';
+import { WebSocketConnection } from '../../websocket';
+import { AdaptiveBitrateController } from '../../AdaptiveBitrateController';
 
 /**
  * Camera view for RTSP stream selection and display
  * Allows selection of camera (front/rear) and quality (HD/SD)
+ * Supports adaptive bitrate control via WebRTC
  */
 export class CameraView implements View {
   private container: HTMLElement;
+  private wsConnection: WebSocketConnection | null = null;
+  private adaptiveController: AdaptiveBitrateController | null = null;
+  private peerConnection: RTCPeerConnection | null = null;
+  private webrtcWebSocket: WebSocket | null = null;
+
   private isActive = false;
   private selectedCamera: 'front' | 'rear' = 'front';
   private selectedQuality: 'hd' | 'sd' = 'sd';
@@ -91,6 +99,54 @@ export class CameraView implements View {
           <div id="stream-info" style="margin-top: 10px; padding: 10px; background: rgba(102, 126, 234, 0.1); border-left: 3px solid #667eea; border-radius: 4px; color: #e0e0e0; font-size: 13px;">
             <strong>Front Camera</strong> - 720×576 @ 30 FPS (H.265, ~1.5 Mbps)
           </div>
+
+          <!-- Adaptive Bitrate Toggle -->
+          <div style="margin-top: 15px;">
+            <label style="display: flex; align-items: center; gap: 10px; color: #a0a0a0; font-size: 14px; margin-bottom: 10px; cursor: pointer;">
+              <input type="checkbox" id="adaptive-bitrate-toggle" style="width: 18px; height: 18px; cursor: pointer;">
+              <span style="font-weight: 500;">Adaptive Bitrate (Auto)</span>
+            </label>
+            <div id="adaptive-status" style="padding: 8px 12px; background: rgba(59, 130, 246, 0.1); border-left: 3px solid #3b82f6; border-radius: 4px; color: #60a5fa; font-size: 11px; display: none; margin-bottom: 10px;">
+              Monitoring network conditions...
+            </div>
+          </div>
+
+          <!-- Manual Bitrate Control -->
+          <div id="manual-bitrate-controls">
+            <label style="display: block; color: #a0a0a0; font-size: 14px; margin-bottom: 8px; font-weight: 500;">
+              Manual Bitrate Control
+            </label>
+            <div style="display: flex; gap: 10px; margin-bottom: 10px;">
+              <button class="bitrate-preset-btn" data-bitrate="256"
+                style="flex: 1; padding: 8px 12px; background: #1e293b; color: #a0a0a0; border: 1px solid #334155; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 500; transition: all 0.2s;">
+                LTE Low<br><span style="font-size: 10px; opacity: 0.7;">256 kbps</span>
+              </button>
+              <button class="bitrate-preset-btn" data-bitrate="512"
+                style="flex: 1; padding: 8px 12px; background: #1e293b; color: #a0a0a0; border: 1px solid #334155; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 500; transition: all 0.2s;">
+                LTE<br><span style="font-size: 10px; opacity: 0.7;">512 kbps</span>
+              </button>
+              <button class="bitrate-preset-btn" data-bitrate="1024"
+                style="flex: 1; padding: 8px 12px; background: #1e293b; color: #a0a0a0; border: 1px solid #334155; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 500; transition: all 0.2s;">
+                WiFi Low<br><span style="font-size: 10px; opacity: 0.7;">1024 kbps</span>
+              </button>
+              <button class="bitrate-preset-btn" data-bitrate="4096"
+                style="flex: 1; padding: 8px 12px; background: #1e293b; color: #a0a0a0; border: 1px solid #334155; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 500; transition: all 0.2s;">
+                WiFi HD<br><span style="font-size: 10px; opacity: 0.7;">4096 kbps</span>
+              </button>
+            </div>
+            <div style="display: flex; gap: 10px; align-items: center;">
+              <input type="range" id="bitrate-slider" min="100" max="8000" value="1024" step="100"
+                style="flex: 1; height: 6px; background: #334155; border-radius: 3px; outline: none; cursor: pointer;">
+              <span id="bitrate-value" style="min-width: 80px; color: #60a5fa; font-size: 13px; font-weight: 600;">1024 kbps</span>
+              <button id="set-bitrate-btn"
+                style="padding: 8px 16px; background: #059669; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 500; white-space: nowrap; transition: background 0.2s;">
+                Apply
+              </button>
+            </div>
+            <div id="bitrate-status" style="margin-top: 8px; padding: 6px 10px; background: rgba(6, 95, 70, 0.2); border-left: 3px solid #059669; border-radius: 4px; color: #4ade80; font-size: 11px; display: none;">
+              Current: <span id="current-bitrate">-</span> kbps
+            </div>
+          </div>
         </div>
 
         <!-- MSE Video Player (lower latency than WebRTC) -->
@@ -154,6 +210,128 @@ export class CameraView implements View {
     const vlcBtn = this.container.querySelector('#open-vlc-btn') as HTMLButtonElement;
     vlcBtn?.addEventListener('click', () => {
       this.openInVLC();
+    });
+
+    // Bitrate slider
+    const bitrateSlider = this.container.querySelector('#bitrate-slider') as HTMLInputElement;
+    const bitrateValue = this.container.querySelector('#bitrate-value') as HTMLElement;
+    bitrateSlider?.addEventListener('input', () => {
+      if (bitrateValue) {
+        bitrateValue.textContent = `${bitrateSlider.value} kbps`;
+      }
+    });
+
+    // Bitrate preset buttons
+    const presetBtns = this.container.querySelectorAll('.bitrate-preset-btn');
+    presetBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        const bitrate = (btn as HTMLElement).getAttribute('data-bitrate');
+        if (bitrate && bitrateSlider && bitrateValue) {
+          bitrateSlider.value = bitrate;
+          bitrateValue.textContent = `${bitrate} kbps`;
+        }
+      });
+    });
+
+    // Apply bitrate button
+    const setBitrateBtn = this.container.querySelector('#set-bitrate-btn') as HTMLButtonElement;
+    setBitrateBtn?.addEventListener('click', () => {
+      this.setBitrate();
+    });
+
+    // Adaptive bitrate toggle
+    const adaptiveToggle = this.container.querySelector('#adaptive-bitrate-toggle') as HTMLInputElement;
+    adaptiveToggle?.addEventListener('change', () => {
+      this.toggleAdaptiveMode(adaptiveToggle.checked);
+    });
+  }
+
+  public setWebSocketConnection(ws: WebSocketConnection): void {
+    this.wsConnection = ws;
+
+    // Initialize adaptive controller
+    const cameraId = this.selectedCamera === 'front' ? 0 : 1;
+    this.adaptiveController = new AdaptiveBitrateController(ws, cameraId);
+
+    // Setup callbacks
+    this.adaptiveController.onBitrateChanged((bitrate) => {
+      this.updateBitrateDisplay(bitrate);
+    });
+
+    this.adaptiveController.onStatusUpdated((status) => {
+      this.updateAdaptiveStatus(status);
+    });
+  }
+
+  private setBitrate(): void {
+    if (!this.wsConnection) {
+      console.error('WebSocket connection not available');
+      alert('WebSocket connection not available. Please refresh the page.');
+      return;
+    }
+
+    const bitrateSlider = this.container.querySelector('#bitrate-slider') as HTMLInputElement;
+    const setBitrateBtn = this.container.querySelector('#set-bitrate-btn') as HTMLButtonElement;
+    const bitrateStatus = this.container.querySelector('#bitrate-status') as HTMLElement;
+    const currentBitrate = this.container.querySelector('#current-bitrate') as HTMLElement;
+
+    if (!bitrateSlider) {
+      return;
+    }
+
+    const bitrateKbps = parseInt(bitrateSlider.value);
+    const cameraId = this.selectedCamera === 'front' ? 0 : 1;
+
+    // Disable button during request
+    if (setBitrateBtn) {
+      setBitrateBtn.disabled = true;
+      setBitrateBtn.textContent = 'Applying...';
+    }
+
+    // Send command to server
+    this.wsConnection.sendCommand('set_bitrate', {
+      camera_id: cameraId,
+      bitrate_kbps: bitrateKbps
+    }, (response: any) => {
+      // Re-enable button
+      if (setBitrateBtn) {
+        setBitrateBtn.disabled = false;
+        setBitrateBtn.textContent = 'Apply';
+      }
+
+      if (response.success) {
+        console.log('Bitrate changed successfully:', response.message);
+
+        // Show success status
+        if (bitrateStatus && currentBitrate) {
+          currentBitrate.textContent = bitrateKbps.toString();
+          bitrateStatus.style.display = 'block';
+          bitrateStatus.style.background = 'rgba(6, 95, 70, 0.2)';
+          bitrateStatus.style.borderColor = '#059669';
+          bitrateStatus.style.color = '#4ade80';
+        }
+
+        // Show visual feedback on button
+        const originalBg = setBitrateBtn?.style.background;
+        if (setBitrateBtn) {
+          setBitrateBtn.style.background = '#4ade80';
+          setTimeout(() => {
+            setBitrateBtn.style.background = originalBg || '#059669';
+          }, 1000);
+        }
+      } else {
+        console.error('Failed to change bitrate:', response.error);
+        alert(`Failed to change bitrate: ${response.error}`);
+
+        // Show error status
+        if (bitrateStatus) {
+          bitrateStatus.style.display = 'block';
+          bitrateStatus.style.background = 'rgba(127, 29, 29, 0.2)';
+          bitrateStatus.style.borderColor = '#dc2626';
+          bitrateStatus.style.color = '#f87171';
+          bitrateStatus.innerHTML = `Error: ${response.error}`;
+        }
+      }
     });
   }
 
@@ -305,11 +483,229 @@ export class CameraView implements View {
     this.container.style.display = 'none';
   }
 
+  private toggleAdaptiveMode(enabled: boolean): void {
+    const manualControls = this.container.querySelector('#manual-bitrate-controls') as HTMLElement;
+    const adaptiveStatus = this.container.querySelector('#adaptive-status') as HTMLElement;
+
+    if (enabled) {
+      // Enable adaptive mode
+      if (manualControls) {
+        manualControls.style.opacity = '0.5';
+        manualControls.style.pointerEvents = 'none';
+      }
+
+      if (adaptiveStatus) {
+        adaptiveStatus.style.display = 'block';
+      }
+
+      // Setup WebRTC connection for stats monitoring
+      this.setupWebRTC();
+
+      if (this.adaptiveController) {
+        this.adaptiveController.enable();
+      }
+    } else {
+      // Disable adaptive mode
+      if (manualControls) {
+        manualControls.style.opacity = '1';
+        manualControls.style.pointerEvents = 'auto';
+      }
+
+      if (adaptiveStatus) {
+        adaptiveStatus.style.display = 'none';
+      }
+
+      if (this.adaptiveController) {
+        this.adaptiveController.disable();
+      }
+
+      this.teardownWebRTC();
+    }
+  }
+
+  private async setupWebRTC(): Promise<void> {
+    const streamKey = `${this.selectedCamera}-${this.selectedQuality}`;
+    const webrtcStream = this.webrtcStreams[streamKey];
+
+    try {
+      // Create WebSocket connection to go2rtc first
+      const wsUrl = `ws://${window.location.hostname}:1984/api/ws?src=${webrtcStream}`;
+      this.webrtcWebSocket = new WebSocket(wsUrl);
+
+      // Wait for WebSocket to open before setting up WebRTC
+      this.webrtcWebSocket.onopen = async () => {
+        console.log('WebSocket connected to go2rtc');
+
+        // Now create peer connection after WebSocket is ready
+        this.peerConnection = new RTCPeerConnection({
+          iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+          bundlePolicy: 'max-bundle',
+        });
+
+        // Handle incoming track
+        this.peerConnection.ontrack = (event) => {
+          console.log('Received track from WebRTC:', event.track.kind);
+          const video = this.container.querySelector('#mse-player') as HTMLVideoElement;
+          if (video && event.streams[0]) {
+            video.srcObject = event.streams[0];
+            video.play().catch((err) => console.warn('Autoplay prevented:', err));
+          }
+        };
+
+        // Handle ICE candidates
+        this.peerConnection.onicecandidate = (event) => {
+          const candidate = event.candidate ? event.candidate.candidate : '';
+          if (this.webrtcWebSocket && this.webrtcWebSocket.readyState === WebSocket.OPEN) {
+            this.webrtcWebSocket.send(JSON.stringify({
+              type: 'webrtc/candidate',
+              value: candidate,
+            }));
+          }
+        };
+
+        // Monitor connection state
+        this.peerConnection.onconnectionstatechange = () => {
+          console.log('WebRTC connection state:', this.peerConnection?.connectionState);
+          if (this.peerConnection?.connectionState === 'connected') {
+            this.updateAdaptiveStatus('WebRTC connected, monitoring...');
+            // Attach adaptive controller after connection is established
+            if (this.adaptiveController && this.peerConnection) {
+              this.adaptiveController.attach(this.peerConnection);
+              console.log('Adaptive bitrate controller attached');
+            }
+          } else if (this.peerConnection?.connectionState === 'failed' ||
+                     this.peerConnection?.connectionState === 'disconnected') {
+            this.updateAdaptiveStatus('WebRTC connection lost');
+          }
+        };
+
+        // Add transceivers (modern approach - replaces deprecated offerToReceiveVideo)
+        this.peerConnection.addTransceiver('video', { direction: 'recvonly' });
+
+        // Create and send offer
+        const offer = await this.peerConnection.createOffer();
+        await this.peerConnection.setLocalDescription(offer);
+
+        // Send offer to go2rtc
+        if (this.webrtcWebSocket) {
+          this.webrtcWebSocket.send(JSON.stringify({
+            type: 'webrtc/offer',
+            value: offer.sdp,
+          }));
+        }
+      };
+
+      this.webrtcWebSocket.onerror = (error) => {
+        console.error('WebSocket error:', error);
+        this.updateAdaptiveStatus('WebSocket connection failed');
+      };
+
+      this.webrtcWebSocket.onclose = () => {
+        console.log('WebSocket closed');
+        this.updateAdaptiveStatus('WebSocket disconnected');
+      };
+
+      this.webrtcWebSocket.onmessage = async (event) => {
+        const data = JSON.parse(event.data);
+
+        if (data.type === 'webrtc/answer') {
+          if (this.peerConnection) {
+            await this.peerConnection.setRemoteDescription({
+              type: 'answer',
+              sdp: data.value,
+            });
+            console.log('Received WebRTC answer from go2rtc');
+          }
+        } else if (data.type === 'webrtc/candidate') {
+          if (this.peerConnection && data.value) {
+            await this.peerConnection.addIceCandidate({
+              candidate: data.value,
+              sdpMid: '0',
+            });
+          }
+        } else if (data.type === 'error') {
+          console.error('go2rtc error:', data.value);
+          this.updateAdaptiveStatus(`Error: ${data.value}`);
+        }
+      };
+
+    } catch (error) {
+      console.error('Failed to setup WebRTC:', error);
+      this.updateAdaptiveStatus('Failed to setup WebRTC connection');
+    }
+  }
+
+  private teardownWebRTC(): void {
+    if (this.adaptiveController) {
+      this.adaptiveController.detach();
+    }
+
+    if (this.peerConnection) {
+      this.peerConnection.close();
+      this.peerConnection = null;
+    }
+
+    if (this.webrtcWebSocket) {
+      this.webrtcWebSocket.close();
+      this.webrtcWebSocket = null;
+    }
+
+    // Switch back to MSE
+    const streamKey = `${this.selectedCamera}-${this.selectedQuality}`;
+    const webrtcStream = this.webrtcStreams[streamKey];
+    const video = this.container.querySelector('#mse-player') as HTMLVideoElement;
+    if (video) {
+      const mseUrl = `http://${window.location.hostname}:1984/api/stream.mp4?src=${webrtcStream}`;
+      video.src = mseUrl;
+      video.load();
+      video.play().catch(err => console.warn('Autoplay prevented:', err));
+    }
+  }
+
+  private updateBitrateDisplay(bitrate: number): void {
+    const bitrateValue = this.container.querySelector('#bitrate-value') as HTMLElement;
+    const bitrateSlider = this.container.querySelector('#bitrate-slider') as HTMLInputElement;
+    const currentBitrate = this.container.querySelector('#current-bitrate') as HTMLElement;
+
+    if (bitrateValue) {
+      bitrateValue.textContent = `${bitrate} kbps`;
+    }
+
+    if (bitrateSlider) {
+      bitrateSlider.value = bitrate.toString();
+    }
+
+    if (currentBitrate) {
+      currentBitrate.textContent = bitrate.toString();
+    }
+  }
+
+  private updateAdaptiveStatus(status: string): void {
+    const adaptiveStatus = this.container.querySelector('#adaptive-status') as HTMLElement;
+    if (adaptiveStatus) {
+      adaptiveStatus.textContent = status;
+      adaptiveStatus.style.display = 'block';
+    }
+  }
+
   public onDataUpdate(data: SensorData): void {
-    // Could update stream status based on camera telemetry
-    // For now, camera view doesn't need real-time sensor updates
-    if (data.camera && this.isActive) {
-      // Future: Show daemon status, active streams, data rate, etc.
+    // Update current bitrate from telemetry
+    if (data.camera && data.camera.streams && this.isActive) {
+      const cameraId = this.selectedCamera === 'front' ? 0 : 1;
+
+      // Find the main stream for the selected camera (camera 0 = streams 0,1; camera 1 = streams 2,3)
+      const mainStreamId = cameraId * 2;
+      const stream = data.camera.streams.find(s => s.id === mainStreamId);
+
+      if (stream && stream.bitrate_kbps) {
+        const currentBitrate = this.container.querySelector('#current-bitrate') as HTMLElement;
+        const bitrateStatus = this.container.querySelector('#bitrate-status') as HTMLElement;
+
+        if (currentBitrate && bitrateStatus) {
+          currentBitrate.textContent = stream.bitrate_kbps.toString();
+          bitrateStatus.style.display = 'block';
+        }
+      }
     }
   }
 

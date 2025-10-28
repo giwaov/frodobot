@@ -1,3 +1,6 @@
 [submodule "earth-rover-mini"]
 	path = earth-rover-mini
 	url = https://github.com/jleppert/earth-rover-mini.git
+[submodule "lib/libsurvive"]
+	path = lib/libsurvive
+	url = https://github.com/collabora/libsurvive

@@ -235,6 +235,8 @@ void IpcServer::handleRequest(const JsonRpcRequest& req, JsonRpcResponse& resp) 
         handleCameraGetStatus(req, resp);
     } else if (req.method == "camera.get_metrics") {
         handleCameraGetMetrics(req, resp);
+    } else if (req.method == "camera.set_bitrate") {
+        handleCameraSetBitrate(req, resp);
     } else if (req.method == "server.shutdown") {
         handleServerShutdown(req, resp);
     } else {
@@ -292,7 +294,6 @@ void IpcServer::handleCameraGetStatus(const JsonRpcRequest& req, JsonRpcResponse
     const int widths[4] = {1920, 720, 1920, 720};
     const int heights[4] = {1080, 576, 1080, 576};
     const int fps[4] = {30, 30, 30, 30};
-    const int bitrates[4] = {4096, 1536, 4096, 1536};
 
     // Create JSON response
     cJSON *root = cJSON_CreateObject();
@@ -306,6 +307,9 @@ void IpcServer::handleCameraGetStatus(const JsonRpcRequest& req, JsonRpcResponse
         uint64_t frames = rtsp_mgr_->getFramesSent(i);
         uint64_t bytes = rtsp_mgr_->getBytesSent(i);
 
+        // Get actual current bitrate from encoder
+        int bitrate_kbps = cam_mgr_->getBitrateForChannel(i);
+
         // Handle NaN/Inf case
         if (!isfinite(data_rate)) {
             data_rate = 0.0;
@@ -318,7 +322,7 @@ void IpcServer::handleCameraGetStatus(const JsonRpcRequest& req, JsonRpcResponse
         cJSON_AddNumberToObject(stream, "width", widths[i]);
         cJSON_AddNumberToObject(stream, "height", heights[i]);
         cJSON_AddNumberToObject(stream, "fps", fps[i]);
-        cJSON_AddNumberToObject(stream, "bitrate_kbps", bitrates[i]);
+        cJSON_AddNumberToObject(stream, "bitrate_kbps", bitrate_kbps);
         cJSON_AddNumberToObject(stream, "data_rate_kbps", data_rate);
         cJSON_AddNumberToObject(stream, "frames_sent", (double)frames);
         cJSON_AddNumberToObject(stream, "bytes_sent", (double)bytes);
@@ -478,6 +482,36 @@ std::string IpcServer::escapeJson(const std::string& str) {
     buffer[len] = '\0';
 
     return std::string(buffer);
+}
+
+// Handle camera.set_bitrate request
+void IpcServer::handleCameraSetBitrate(const JsonRpcRequest& req, JsonRpcResponse& resp) {
+    // Extract parameters
+    int camera_id = extractJsonInt(req.params, "camera_id", -1);
+    int bitrate_kbps = extractJsonInt(req.params, "bitrate_kbps", -1);
+
+    if (camera_id < 0 || camera_id > 1) {
+        resp.error = "{\"code\":-32602,\"message\":\"Invalid camera_id (must be 0 or 1)\"}";
+        return;
+    }
+
+    if (bitrate_kbps < 100 || bitrate_kbps > 20000) {
+        resp.error = "{\"code\":-32602,\"message\":\"Invalid bitrate_kbps (must be 100-20000)\"}";
+        return;
+    }
+
+    // Call camera manager to change bitrate
+    bool success = cam_mgr_->setBitrate(camera_id, bitrate_kbps);
+
+    if (success) {
+        char buffer[256];
+        snprintf(buffer, sizeof(buffer),
+                 "{\"status\":\"ok\",\"camera_id\":%d,\"bitrate_kbps\":%d}",
+                 camera_id, bitrate_kbps);
+        resp.result = buffer;
+    } else {
+        resp.error = "{\"code\":-32000,\"message\":\"Failed to set bitrate\"}";
+    }
 }
 
 } // namespace frodo

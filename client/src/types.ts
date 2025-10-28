@@ -239,3 +239,22 @@ export const FixQualityColors: Record<number, string> = {
   4: '#4ade80',
   5: '#22c55e',
 };
+
+// Connection Management Types
+export interface ConnectionProfile {
+  id: string;                    // UUID (auto-generated)
+  name: string;                  // User-friendly name (e.g., "Rover #1", "Test Rover")
+  baseUrl: string;               // Base HTTP URL: http://192.168.4.1:3000
+  description?: string;          // Optional notes
+  autoConnect?: boolean;         // Auto-connect on startup
+  lastUsed?: number;             // Timestamp of last connection
+  createdAt: number;             // Timestamp of creation
+}
+
+export interface ConnectionState {
+  status: 'disconnected' | 'connecting' | 'connected' | 'error';
+  currentProfile?: ConnectionProfile;
+  error?: string;
+  latency?: number;
+  lastConnectedAt?: number;
+}

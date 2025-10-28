@@ -292,3 +292,34 @@ func (c *IPCClient) Shutdown() error {
 
 	return nil
 }
+
+// SetBitrate changes the bitrate for a specific camera dynamically
+// camera_id: 0 for front camera, 1 for rear camera
+// bitrate_kbps: new bitrate in kilobits per second (100-20000)
+func (c *IPCClient) SetBitrate(cameraID int, bitrateKbps int) error {
+	params := map[string]int{
+		"camera_id":    cameraID,
+		"bitrate_kbps": bitrateKbps,
+	}
+
+	result, err := c.Call("camera.set_bitrate", params)
+	if err != nil {
+		return err
+	}
+
+	var response struct {
+		Status      string `json:"status"`
+		CameraID    int    `json:"camera_id"`
+		BitrateKbps int    `json:"bitrate_kbps"`
+	}
+
+	if err := json.Unmarshal(result, &response); err != nil {
+		return fmt.Errorf("failed to parse set_bitrate response: %w", err)
+	}
+
+	if response.Status != "ok" {
+		return fmt.Errorf("set_bitrate request failed: %s", response.Status)
+	}
+
+	return nil
+}
