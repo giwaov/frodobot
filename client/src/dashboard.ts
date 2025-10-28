@@ -7,7 +7,11 @@ import { LogView } from './views/LogView';
 import { CommsView } from './views/CommsView';
 import { WebSocketConnection } from './websocket';
 import { DashboardUI } from './ui';
-import type { SensorData, OrientationOffsets, OrientationOffsetResponse } from './types';
+import type { SensorData, OrientationOffsets, OrientationOffsetResponse, ConnectionProfile } from './types';
+import { ConnectionManager, autoDetectConnection, getApiUrl } from './services/ConnectionManager';
+import { ConnectionStatusBar } from './components/ConnectionStatusBar';
+import { ConnectionManagerModal } from './components/ConnectionManagerModal';
+import { ConnectionProfileForm } from './components/ConnectionProfileForm';
 import './styles.css';
 
 class Dashboard {
@@ -18,10 +22,14 @@ class Dashboard {
   private plotView: PlotView;
   private logView: LogView;
   private commsView: CommsView;
-  private wsConnection: WebSocketConnection;
+  private wsConnection: WebSocketConnection | null = null;
   private ui: DashboardUI;
   private orientationOffsets: OrientationOffsets = { roll: 0, pitch: 0, yaw: 0 };
   private latestSensorData: SensorData | null = null;
+  private connectionManager: ConnectionManager;
+  private connectionStatusBar: ConnectionStatusBar;
+  private connectionManagerModal: ConnectionManagerModal;
+  private connectionProfileForm: ConnectionProfileForm;
 
   constructor() {
     // Initialize view manager
@@ -69,16 +77,49 @@ class Dashboard {
     // Initialize UI
     this.ui = new DashboardUI();
 
-    // Initialize WebSocket connection
-    this.wsConnection = new WebSocketConnection(
-      10, // Default 10Hz
-      (data) => this.handleSensorData(data),
-      (connected) => this.ui.updateConnectionStatus(connected),
-      (latency) => this.ui.updateLatency(latency)
+    // Initialize connection manager
+    this.connectionManager = new ConnectionManager();
+
+    // Initialize connection UI components
+    const statusBarContainer = document.getElementById('connectionStatusBar') as HTMLElement;
+    const modalsContainer = document.getElementById('connectionModals') as HTMLElement;
+
+    this.connectionStatusBar = new ConnectionStatusBar(
+      statusBarContainer,
+      () => this.openConnectionManager(),
+      () => this.openConnectionManager(),
+      () => this.disconnectFromRover()
     );
 
-    // Pass WebSocket connection to CameraView for bitrate control
-    this.cameraView.setWebSocketConnection(this.wsConnection);
+    this.connectionManagerModal = new ConnectionManagerModal(
+      modalsContainer,
+      this.connectionManager,
+      this.connectionManager.getConnectionState(),
+      {
+        onConnect: (profileId) => this.connectToProfile(profileId),
+        onDisconnect: () => this.disconnectFromRover(),
+        onEdit: (profile) => this.editConnectionProfile(profile),
+        onAdd: () => this.addConnectionProfile(),
+      }
+    );
+
+    this.connectionProfileForm = new ConnectionProfileForm(
+      modalsContainer,
+      this.connectionManager,
+      {
+        onSave: (profile) => this.handleProfileSaved(profile),
+        onCancel: () => {
+          // Show connection manager again after cancel
+          this.connectionManagerModal.show();
+        },
+      }
+    );
+
+    // Listen to connection state changes
+    this.connectionManager.onStatusChange((state) => {
+      this.connectionStatusBar.updateState(state);
+      this.connectionManagerModal.updateState(state);
+    });
 
     // Setup controls
     this.setupControls();
@@ -89,17 +130,14 @@ class Dashboard {
     // Setup lights and audio controls
     this.setupLightsAndAudio();
 
-    // Load orientation offsets from server
-    this.loadOrientationOffsets();
-
-    // Start WebSocket connection
-    this.wsConnection.connect();
-
     // Setup logging controls
     this.setupLoggingControls();
 
     // Setup camera controls
     this.setupCameraControls();
+
+    // Initialize connection (auto-detect or auto-connect)
+    this.initializeConnection();
   }
 
   private setupViewTabs(): void {
@@ -154,7 +192,9 @@ class Dashboard {
       hzSlider.addEventListener('change', (e) => {
         const target = e.target as HTMLInputElement;
         const hz = parseInt(target.value);
-        this.wsConnection.updateHz(hz);
+        if (this.wsConnection) {
+          this.wsConnection.updateHz(hz);
+        }
       });
     }
 
@@ -199,7 +239,7 @@ class Dashboard {
 
   private async loadOrientationOffsets(): Promise<void> {
     try {
-      const response = await fetch('/api/orientation-offset');
+      const response = await fetch(this.getApiUrl('/api/orientation-offset'));
       const data: OrientationOffsetResponse = await response.json();
       this.orientationOffsets = { roll: data.roll, pitch: data.pitch, yaw: data.yaw };
 
@@ -231,7 +271,7 @@ class Dashboard {
 
   private async saveOrientationOffsets(): Promise<void> {
     try {
-      const response = await fetch('/api/orientation-offset', {
+      const response = await fetch(this.getApiUrl('/api/orientation-offset'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(this.orientationOffsets),
@@ -370,8 +410,10 @@ class Dashboard {
   }
 
   private sendMotorCommand(speed: number, angular: number): void {
-    this.wsConnection.sendCommand('motor', { speed, angular });
-    console.log(`Motor command: speed=${speed}, angular=${angular}`);
+    if (this.wsConnection) {
+      this.wsConnection.sendCommand('motor', { speed, angular });
+      console.log(`Motor command: speed=${speed}, angular=${angular}`);
+    }
   }
 
   private playRecordedAudio(audioURL: string): void {
@@ -401,8 +443,10 @@ class Dashboard {
     const lightsOnBtn = document.getElementById('lightsOn');
     if (lightsOnBtn) {
       lightsOnBtn.addEventListener('click', () => {
-        this.wsConnection.sendCommand('lights', { state: 'on' });
-        console.log('Lights ON command sent');
+        if (this.wsConnection) {
+          this.wsConnection.sendCommand('lights', { state: 'on' });
+          console.log('Lights ON command sent');
+        }
       });
     }
 
@@ -410,8 +454,10 @@ class Dashboard {
     const lightsOffBtn = document.getElementById('lightsOff');
     if (lightsOffBtn) {
       lightsOffBtn.addEventListener('click', () => {
-        this.wsConnection.sendCommand('lights', { state: 'off' });
-        console.log('Lights OFF command sent');
+        if (this.wsConnection) {
+          this.wsConnection.sendCommand('lights', { state: 'off' });
+          console.log('Lights OFF command sent');
+        }
       });
     }
 
@@ -420,11 +466,13 @@ class Dashboard {
     if (testMicBtn) {
       testMicBtn.addEventListener('click', () => {
         console.log('Test microphone command sent');
-        this.wsConnection.sendCommand('test_mic', {}, (response) => {
-          if (response.success && response.data && response.data.audioURL) {
-            this.playRecordedAudio(response.data.audioURL);
-          }
-        });
+        if (this.wsConnection) {
+          this.wsConnection.sendCommand('test_mic', {}, (response) => {
+            if (response.success && response.data && response.data.audioURL) {
+              this.playRecordedAudio(response.data.audioURL);
+            }
+          });
+        }
       });
     }
 
@@ -432,8 +480,10 @@ class Dashboard {
     const testSpeakerBtn = document.getElementById('testSpeaker');
     if (testSpeakerBtn) {
       testSpeakerBtn.addEventListener('click', () => {
-        this.wsConnection.sendCommand('test_speaker', {});
-        console.log('Test speaker command sent');
+        if (this.wsConnection) {
+          this.wsConnection.sendCommand('test_speaker', {});
+          console.log('Test speaker command sent');
+        }
       });
     }
   }
@@ -444,7 +494,7 @@ class Dashboard {
     if (startBtn) {
       startBtn.addEventListener('click', async () => {
         try {
-          const response = await fetch('/api/log/start', { method: 'POST' });
+          const response = await fetch(this.getApiUrl('/api/log/start'), { method: 'POST' });
           const data = await response.json();
           if (!data.success) {
             console.error('Failed to start logging:', data.error);
@@ -468,7 +518,7 @@ class Dashboard {
 
           // Toggle between pause and resume
           const endpoint = isPaused ? '/api/log/resume' : '/api/log/pause';
-          const response = await fetch(endpoint, { method: 'POST' });
+          const response = await fetch(this.getApiUrl(endpoint), { method: 'POST' });
           const data = await response.json();
 
           if (!data.success) {
@@ -488,7 +538,7 @@ class Dashboard {
     if (stopBtn) {
       stopBtn.addEventListener('click', async () => {
         try {
-          const response = await fetch('/api/log/stop', { method: 'POST' });
+          const response = await fetch(this.getApiUrl('/api/log/stop'), { method: 'POST' });
           const data = await response.json();
           if (!data.success) {
             console.error('Failed to stop logging:', data.error);
@@ -535,7 +585,7 @@ class Dashboard {
     if (restartBtn) {
       restartBtn.addEventListener('click', async () => {
         try {
-          const response = await fetch('/api/camera/control', {
+          const response = await fetch(this.getApiUrl('/api/camera/control'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ action: 'restart' }),
@@ -555,6 +605,169 @@ class Dashboard {
         }
       });
     }
+  }
+
+  // Connection Management Methods
+
+  /**
+   * Initialize connection on startup
+   */
+  private async initializeConnection(): Promise<void> {
+    console.log('Initializing connection...');
+
+    // Try auto-detection first
+    const autoDetected = await autoDetectConnection();
+    if (autoDetected) {
+      console.log('Auto-detected connection:', autoDetected.baseUrl);
+
+      // Check if this profile already exists
+      const existing = this.connectionManager.getAllProfiles().find(
+        (p) => p.baseUrl === autoDetected.baseUrl
+      );
+
+      if (existing) {
+        // Use existing profile
+        await this.connectToProfile(existing.id);
+      } else {
+        // Add auto-detected profile
+        const profile = this.connectionManager.addProfile(autoDetected);
+        await this.connectToProfile(profile.id);
+      }
+      return;
+    }
+
+    // Check for auto-connect enabled and last used profile
+    if (this.connectionManager.isAutoConnectEnabled()) {
+      const lastProfile = this.connectionManager.getLastUsedProfile();
+      if (lastProfile) {
+        console.log('Auto-connecting to last used profile:', lastProfile.name);
+        await this.connectToProfile(lastProfile.id);
+        return;
+      }
+    }
+
+    // No auto-connect available - show connection manager
+    console.log('No auto-connect available - user must select connection');
+    this.connectionManagerModal.show();
+  }
+
+  /**
+   * Connect to a connection profile
+   */
+  private async connectToProfile(profileId: string): Promise<void> {
+    const profile = this.connectionManager.getProfile(profileId);
+    if (!profile) {
+      console.error('Profile not found:', profileId);
+      return;
+    }
+
+    console.log('Connecting to profile:', profile.name, profile.baseUrl);
+
+    // Disconnect existing connection if any
+    if (this.wsConnection) {
+      this.wsConnection.disconnect();
+      this.wsConnection = null;
+    }
+
+    // Update connection manager state
+    await this.connectionManager.connect(profileId);
+
+    // Create new WebSocket connection
+    this.wsConnection = new WebSocketConnection(
+      profile.baseUrl,
+      10, // Default 10Hz
+      (data) => this.handleSensorData(data),
+      (connected) => {
+        this.ui.updateConnectionStatus(connected);
+        if (connected) {
+          this.connectionManager.updateConnectionState({ status: 'connected' });
+        } else {
+          this.connectionManager.updateConnectionState({ status: 'error', error: 'Connection lost' });
+        }
+      },
+      (latency) => {
+        this.ui.updateLatency(latency);
+        this.connectionManager.updateConnectionState({ latency });
+      }
+    );
+
+    // Pass WebSocket connection to CameraView for bitrate control
+    this.cameraView.setWebSocketConnection(this.wsConnection);
+
+    // Load orientation offsets from this server
+    this.loadOrientationOffsets();
+
+    // Start WebSocket connection
+    this.wsConnection.connect();
+
+    // Hide modals
+    this.connectionManagerModal.hide();
+    this.connectionProfileForm.hide();
+  }
+
+  /**
+   * Disconnect from current rover
+   */
+  private disconnectFromRover(): void {
+    console.log('Disconnecting from rover');
+
+    if (this.wsConnection) {
+      this.wsConnection.disconnect();
+      this.wsConnection = null;
+    }
+
+    this.connectionManager.disconnect();
+
+    // Show connection manager to select new connection
+    this.connectionManagerModal.show();
+  }
+
+  /**
+   * Open connection manager modal
+   */
+  private openConnectionManager(): void {
+    this.connectionManagerModal.show();
+  }
+
+  /**
+   * Add new connection profile
+   */
+  private addConnectionProfile(): void {
+    this.connectionProfileForm.showAdd();
+  }
+
+  /**
+   * Edit connection profile
+   */
+  private editConnectionProfile(profile: ConnectionProfile): void {
+    this.connectionProfileForm.showEdit(profile);
+  }
+
+  /**
+   * Handle profile saved (new or edited)
+   */
+  private async handleProfileSaved(profile: ConnectionProfile): Promise<void> {
+    console.log('Profile saved:', profile.name);
+
+    // If auto-connect is enabled, connect to it
+    if (profile.autoConnect) {
+      await this.connectToProfile(profile.id);
+    } else {
+      // Just show the connection manager
+      this.connectionManagerModal.show();
+    }
+  }
+
+  /**
+   * Get base URL for API calls
+   */
+  private getApiUrl(path: string): string {
+    const currentProfile = this.connectionManager.getCurrentProfile();
+    if (currentProfile) {
+      return getApiUrl(currentProfile.baseUrl, path);
+    }
+    // Fallback to current host (for backwards compatibility)
+    return path;
   }
 }
 

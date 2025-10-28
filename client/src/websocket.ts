@@ -22,6 +22,7 @@ export class WebSocketConnection {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private isConnecting = false;
+  private baseUrl: string;
   private currentHz: number;
   private currentLatency: number = 0;
   private pendingPings: Map<string, number> = new Map(); // Map of ping ID -> send timestamp
@@ -31,11 +32,13 @@ export class WebSocketConnection {
   private commandCallbacks: Map<string, (response: any) => void> = new Map();
 
   constructor(
+    baseUrl: string,
     hz: number,
     onData: (data: SensorData) => void,
     onStatus: (connected: boolean) => void,
     onLatency: (latency: number) => void
   ) {
+    this.baseUrl = baseUrl;
     this.currentHz = hz;
     this.onDataCallback = onData;
     this.onStatusCallback = onStatus;
@@ -51,8 +54,10 @@ export class WebSocketConnection {
     this.isConnecting = true;
     this.onStatusCallback(false);
 
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${window.location.host}/ws?hz=${this.currentHz}`;
+    // Generate WebSocket URL from base URL
+    const url = new URL(this.baseUrl);
+    const protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = `${protocol}//${url.host}/ws?hz=${this.currentHz}`;
 
     this.ws = new WebSocket(wsUrl);
     this.ws.binaryType = 'arraybuffer'; // Receive binary data as ArrayBuffer
@@ -179,6 +184,16 @@ export class WebSocketConnection {
     this.currentHz = hz;
     this.disconnect();
     setTimeout(() => this.connect(), 100);
+  }
+
+  public updateBaseUrl(baseUrl: string): void {
+    this.baseUrl = baseUrl;
+    this.disconnect();
+    setTimeout(() => this.connect(), 100);
+  }
+
+  public getBaseUrl(): string {
+    return this.baseUrl;
   }
 
   public sendCommand(type: string, data: any = {}, callback?: (response: any) => void): void {
