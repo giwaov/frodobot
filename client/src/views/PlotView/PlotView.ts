@@ -40,6 +40,7 @@ export class PlotView implements View {
   private rpmDataSeries: Map<string, XyDataSeries> = new Map();
   private velocityDataSeries: Map<string, XyDataSeries> = new Map();
   private positionXYDataSeries?: XyDataSeries;
+  private positionXYCurrentDataSeries?: XyDataSeries;
   private positionTimeDataSeries: Map<string, XyDataSeries> = new Map();
   private gpsCoordDataSeries: Map<string, XyDataSeries> = new Map();
   private estimatedVelDataSeries: Map<string, XyDataSeries> = new Map();
@@ -93,9 +94,9 @@ export class PlotView implements View {
 
         <h2 style="color: #667eea; margin-bottom: 20px; font-size: 20px;">State Estimation & GPS Plots</h2>
 
-        <!-- 2D Position Plot -->
+        <!-- LibSurvive Tracker Position Plot -->
         <div style="margin-bottom: 30px;">
-          <h3 style="color: #a0a0a0; margin-bottom: 10px; font-size: 16px;">2D Position (X-Y Path)</h3>
+          <h3 style="color: #a0a0a0; margin-bottom: 10px; font-size: 16px;">LibSurvive Tracker Position (X-Y Path)</h3>
           <div id="positionXYPlot" style="width: 100%; height: 400px;"></div>
         </div>
 
@@ -291,6 +292,7 @@ export class PlotView implements View {
   private clearAllPlots(): void {
     // Clear all data series
     this.positionXYDataSeries?.clear();
+    this.positionXYCurrentDataSeries?.clear();
 
     this.positionTimeDataSeries.forEach(series => series.clear());
     this.gpsCoordDataSeries.forEach(series => series.clear());
@@ -320,10 +322,11 @@ export class PlotView implements View {
     const { sciChartSurface, wasmContext } = await SciChartSurface.create(chartDiv);
     this.positionXYChart = sciChartSurface;
 
-    // X axis (meters East) - Don't auto-range constantly
+    // X axis (meters East) - Fixed range -2 to 2 meters
     const xAxis = new NumericAxis(wasmContext, {
       axisTitle: 'X - East (m)',
-      autoRange: EAutoRange.Once,
+      autoRange: EAutoRange.Never,
+      visibleRange: new NumberRange(-2, 2),
       labelStyle: { color: '#a0a0a0' },
       axisTitleStyle: { color: '#a0a0a0' },
       axisBorder: { borderTop: 1, color: '#2a2e4a' },
@@ -332,10 +335,11 @@ export class PlotView implements View {
     });
     sciChartSurface.xAxes.add(xAxis);
 
-    // Y axis (meters North) - Don't auto-range constantly
+    // Y axis (meters North) - Fixed range -2 to 2 meters
     const yAxis = new NumericAxis(wasmContext, {
       axisTitle: 'Y - North (m)',
-      autoRange: EAutoRange.Once,
+      autoRange: EAutoRange.Never,
+      visibleRange: new NumberRange(-2, 2),
       labelStyle: { color: '#a0a0a0' },
       axisTitleStyle: { color: '#a0a0a0' },
       axisBorder: { borderRight: 1, color: '#2a2e4a' },
@@ -346,7 +350,7 @@ export class PlotView implements View {
 
     // Create line plot for position trail
     const dataSeries = new XyDataSeries(wasmContext, {
-      dataSeriesName: 'Robot Path',
+      dataSeriesName: 'Tracker Path',
     });
     this.positionXYDataSeries = dataSeries;
 
@@ -356,6 +360,19 @@ export class PlotView implements View {
       strokeThickness: 3,
     });
     sciChartSurface.renderableSeries.add(lineSeries);
+
+    // Create a line series for current position indicator (with point marker, no line)
+    const currentPositionSeries = new XyDataSeries(wasmContext, {
+      dataSeriesName: 'Current Position',
+    });
+    this.positionXYCurrentDataSeries = currentPositionSeries;
+
+    const currentPositionLine = new FastLineRenderableSeries(wasmContext, {
+      dataSeries: currentPositionSeries,
+      stroke: 'transparent',
+      strokeThickness: 0,
+    });
+    sciChartSurface.renderableSeries.add(currentPositionLine);
 
     // Add interactivity
     sciChartSurface.chartModifiers.add(
@@ -906,11 +923,23 @@ export class PlotView implements View {
   }
 
   private updatePositionXYPlot(data: SensorData): void {
-    if (!this.positionXYChart || !this.positionXYDataSeries) return;
+    if (!this.positionXYChart || !this.positionXYDataSeries || !this.positionXYCurrentDataSeries) return;
 
-    // Only plot if state estimator is initialized
-    if (data.est_initialized) {
-      this.positionXYDataSeries.append(data.est_x, data.est_y);
+    // Only plot if libsurvive has pose data with proper structure
+    if (data.survive_pose?.has_data &&
+        data.survive_pose.object &&
+        data.survive_pose.object.position &&
+        Array.isArray(data.survive_pose.object.position) &&
+        data.survive_pose.object.position.length >= 2) {
+      const x = data.survive_pose.object.position[0];
+      const y = data.survive_pose.object.position[1];
+
+      // Append to historical path trail
+      this.positionXYDataSeries.append(x, y);
+
+      // Update current position indicator (only keep one point)
+      this.positionXYCurrentDataSeries.clear();
+      this.positionXYCurrentDataSeries.append(x, y);
 
       // In follow mode, limit data points. In all data mode, keep everything
       if (this.followMode && this.positionXYDataSeries.count() > this.maxDataPoints) {

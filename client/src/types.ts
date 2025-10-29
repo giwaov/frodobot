@@ -19,6 +19,39 @@ export interface NetworkInterfaceStats {
   tx_dropped: number;
 }
 
+export interface SurviveTrackedObject {
+  name: string;
+  serial: string;
+  position: [number, number, number];
+  rotation: [number, number, number, number];
+  velocity: [number, number, number];
+  angular_velocity: [number, number, number];
+}
+
+export interface SurvivePoseData {
+  timestamp?: number;
+  tracker_time?: number;
+  tracker_time_us?: number;
+  received_at?: string;
+  object?: SurviveTrackedObject;
+  has_data: boolean;
+}
+
+export interface SurviveStatus {
+  connected: boolean;
+  enabled: boolean;
+  host: string;
+  port: number;
+  last_connected: string;
+  last_error: string;
+  bytes_received: number;
+  last_data_time: string;
+  message_rate: number;
+  config_received: boolean;
+  num_lighthouses: number;
+  tracked_objects: number;
+}
+
 export interface SensorData {
   battery: number;
   voltage: number;
@@ -71,6 +104,8 @@ export interface SensorData {
   camera: CameraStatusSummary;
   rtk: RTKStatus;
   log: LogStatus;
+  survive: SurviveStatus;
+  survive_pose: SurvivePoseData;
 }
 
 export interface LogStatus {

@@ -219,14 +219,18 @@ func getSensorData() (*SensorData, error) {
 	}
 	ntripClientMutex.Unlock()
 
-	// Add LibSurvive status
+	// Add LibSurvive status and pose data
 	surviveClientMutex.Lock()
 	if surviveClient != nil {
 		data.Survive = surviveClient.GetStatus()
+		data.SurvivePose = surviveClient.GetLatestPose()
 	} else {
 		data.Survive = SurviveStatus{
 			Enabled:   false,
 			Connected: false,
+		}
+		data.SurvivePose = &SurvivePoseData{
+			HasData: false,
 		}
 	}
 	surviveClientMutex.Unlock()

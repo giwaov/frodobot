@@ -11,6 +11,7 @@ export default defineConfig({
     cssCodeSplit: false,
     outDir: 'dist',
     emptyOutDir: false,
+    sourcemap: 'inline',
     rollupOptions: {
       input: resolve(__dirname, 'dashboard.html'),
     },

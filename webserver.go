@@ -87,7 +87,8 @@ type SensorData struct {
 	// Logging status
 	Log LogStatus `json:"log"` // Data logging status
 	// LibSurvive status
-	Survive SurviveStatus `json:"survive"` // LibSurvive VR tracking status
+	Survive     SurviveStatus    `json:"survive"`      // LibSurvive VR tracking status
+	SurvivePose *SurvivePoseData `json:"survive_pose"` // Latest libsurvive pose with timestamps
 }
 
 // LogStatus contains the current logging state

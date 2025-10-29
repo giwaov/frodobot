@@ -28,8 +28,10 @@ type SurviveClient struct {
 	conn        net.Conn
 	cancel      context.CancelFunc
 	status      *SurviveStatus
+	latestPose  *SurvivePoseData
 	statusMutex sync.RWMutex
 	configMutex sync.RWMutex
+	poseMutex   sync.RWMutex
 }
 
 // SurviveStatus tracks the current state of the libsurvive connection
@@ -72,6 +74,16 @@ type SurviveTrackedObject struct {
 	Rotation        [4]float64 `msgpack:"rotation"`         // quaternion [w, x, y, z]
 	Velocity        [3]float64 `msgpack:"velocity"`         // m/s
 	AngularVelocity [3]float64 `msgpack:"angular_velocity"` // rad/s (axis-angle representation)
+}
+
+// SurvivePoseData holds the latest pose update with timestamps
+type SurvivePoseData struct {
+	Timestamp     uint64                 `json:"timestamp"`      // Wall clock time in microseconds
+	TrackerTime   uint32                 `json:"tracker_time"`   // Hardware timecode (48MHz ticks)
+	ReceivedAt    time.Time              `json:"received_at"`    // When we received this data
+	TrackerTimeMicros float64            `json:"tracker_time_us"` // Tracker time converted to microseconds
+	Object        SurviveTrackedObject   `json:"object"`         // Primary tracked object
+	HasData       bool                   `json:"has_data"`       // Whether we have received any pose data
 }
 
 var (
@@ -299,18 +311,34 @@ func (c *SurviveClient) handlePoseMessage(msg *SurviveMessage) {
 		s.TrackedObjects = numObjects
 	})
 
-	// Log pose updates (only in debug mode to avoid spam)
-	if debugMode {
+	// Store latest pose data (use first object if available)
+	if numObjects > 0 {
 		// Convert tracker time from 48MHz ticks to microseconds
 		trackerTimeMicros := float64(msg.TrackerTime) / 48.0
 
-		for _, obj := range msg.Objects {
-			log.Printf("LibSurvive: %s (%s) tracker_time=%.2fµs pos=[%.3f, %.3f, %.3f] rot=[%.3f, %.3f, %.3f, %.3f] vel=[%.3f, %.3f, %.3f]",
-				obj.Name, obj.Serial,
-				trackerTimeMicros,
-				obj.Position[0], obj.Position[1], obj.Position[2],
-				obj.Rotation[0], obj.Rotation[1], obj.Rotation[2], obj.Rotation[3],
-				obj.Velocity[0], obj.Velocity[1], obj.Velocity[2])
+		poseData := &SurvivePoseData{
+			Timestamp:         msg.Timestamp,
+			TrackerTime:       msg.TrackerTime,
+			ReceivedAt:        time.Now(),
+			TrackerTimeMicros: trackerTimeMicros,
+			Object:            msg.Objects[0], // Use first tracked object
+			HasData:           true,
+		}
+
+		c.poseMutex.Lock()
+		c.latestPose = poseData
+		c.poseMutex.Unlock()
+
+		// Log pose updates (only in debug mode to avoid spam)
+		if debugMode {
+			for _, obj := range msg.Objects {
+				log.Printf("LibSurvive: %s (%s) tracker_time=%.2fµs pos=[%.3f, %.3f, %.3f] rot=[%.3f, %.3f, %.3f, %.3f] vel=[%.3f, %.3f, %.3f]",
+					obj.Name, obj.Serial,
+					trackerTimeMicros,
+					obj.Position[0], obj.Position[1], obj.Position[2],
+					obj.Rotation[0], obj.Rotation[1], obj.Rotation[2], obj.Rotation[3],
+					obj.Velocity[0], obj.Velocity[1], obj.Velocity[2])
+			}
 		}
 	}
 }
@@ -327,6 +355,22 @@ func (c *SurviveClient) GetStatus() SurviveStatus {
 	c.statusMutex.RLock()
 	defer c.statusMutex.RUnlock()
 	return *c.status
+}
+
+// GetLatestPose returns a copy of the latest pose data (thread-safe)
+func (c *SurviveClient) GetLatestPose() *SurvivePoseData {
+	c.poseMutex.RLock()
+	defer c.poseMutex.RUnlock()
+
+	if c.latestPose == nil {
+		return &SurvivePoseData{
+			HasData: false,
+		}
+	}
+
+	// Return a copy to prevent external modification
+	poseCopy := *c.latestPose
+	return &poseCopy
 }
 
 // Connect initiates a connection (for manual control)
