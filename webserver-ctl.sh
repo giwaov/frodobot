@@ -101,19 +101,15 @@ start_webserver() {
         echo "Log: $LOG_FILE"
         echo "URL: http://$(hostname):3000"
 
-        # Start camera daemon if control script exists
-        if [ -x "$CAMERA_CTL" ]; then
+        # Start Chrony NTP server FIRST (before other services that may need NTP)
+        if [ -x "$CHRONY_CTL" ]; then
             echo ""
-            "$CAMERA_CTL" start
+            "$CHRONY_CTL" start
+            # Give chronyd time to initialize before starting services that use NTP
+            sleep 1
         fi
 
-        # Start go2rtc if control script exists
-        if [ -x "$GO2RTC_CTL" ]; then
-            echo ""
-            "$GO2RTC_CTL" start
-        fi
-
-        # Start Tailscale VPN if control script exists
+        # Start Tailscale VPN (needs NTP for SSL cert validation)
         if [ -x "$TAILSCALE_CTL" ]; then
             echo ""
             echo "=== Starting Tailscale VPN ==="
@@ -135,10 +131,16 @@ start_webserver() {
             fi
         fi
 
-        # Start Chrony NTP server if control script exists
-        if [ -x "$CHRONY_CTL" ]; then
+        # Start camera daemon if control script exists
+        if [ -x "$CAMERA_CTL" ]; then
             echo ""
-            "$CHRONY_CTL" start
+            "$CAMERA_CTL" start
+        fi
+
+        # Start go2rtc if control script exists
+        if [ -x "$GO2RTC_CTL" ]; then
+            echo ""
+            "$GO2RTC_CTL" start
         fi
 
         return 0
@@ -490,7 +492,12 @@ case "$1" in
     restart)
         stop_webserver
         sleep 1
-        start_webserver
+        # Preserve debug mode if passed as second argument
+        if [ "$2" = "debug" ]; then
+            start_webserver debug
+        else
+            start_webserver
+        fi
         ;;
     status)
         status_webserver
@@ -507,11 +514,12 @@ case "$1" in
         echo "Usage: $0 {start|debug|stop|restart|status|logs|monitor}"
         echo ""
         echo "Commands:"
-        echo "  start           - Start web server, camera daemon, go2rtc, and Tailscale"
+        echo "  start           - Start web server, camera daemon, go2rtc, Tailscale, and Chrony"
         echo "  start --monitor - Start services and monitor for crashes (auto-restart)"
         echo "  debug           - Start web server in DEBUG mode (verbose logging)"
-        echo "  stop            - Stop all services (Tailscale, go2rtc, camera daemon, web server)"
+        echo "  stop            - Stop all services (Tailscale, Chrony, go2rtc, camera, webserver)"
         echo "  restart         - Restart all services"
+        echo "  restart debug   - Restart all services in DEBUG mode"
         echo "  status          - Check status of all services"
         echo "  logs            - Follow web server log file (Ctrl+C to exit)"
         echo "  monitor         - Monitor existing services and restart on crash"
@@ -521,6 +529,7 @@ case "$1" in
         echo "  $0 start --monitor - Start services with automatic crash recovery"
         echo "  $0 debug           - Start in debug mode"
         echo "  $0 restart         - Restart all services"
+        echo "  $0 restart debug   - Restart all services in debug mode"
         echo "  $0 status          - Check status of all services"
         echo "  $0 logs            - View web server logs"
         echo "  $0 monitor         - Monitor running services for crashes"

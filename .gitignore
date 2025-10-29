@@ -8,3 +8,4 @@ webserver-arm
 webserver
 client/dist
 camera-daemon/build
+survive-server/build

@@ -86,6 +86,8 @@ type SensorData struct {
 	RTK NTRIPStatus `json:"rtk"` // RTK/NTRIP connection status
 	// Logging status
 	Log LogStatus `json:"log"` // Data logging status
+	// LibSurvive status
+	Survive SurviveStatus `json:"survive"` // LibSurvive VR tracking status
 }
 
 // LogStatus contains the current logging state
@@ -294,6 +296,12 @@ func main() {
 		log.Printf("Warning: Failed to initialize NTRIP client: %v", err)
 	}
 
+	// Load libsurvive configuration and initialize client
+	surviveConfig := loadSurviveConfig()
+	if err := initSurviveClient(surviveConfig); err != nil {
+		log.Printf("Warning: Failed to initialize libsurvive client: %v", err)
+	}
+
 	// Dashboard endpoint
 	http.HandleFunc("/dashboard", func(w http.ResponseWriter, r *http.Request) {
 		// Try local path first, then deployed path
@@ -457,6 +465,81 @@ func main() {
 	http.HandleFunc("/api/rtk-presets", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(GetRTKPresets())
+	})
+
+	// LibSurvive configuration endpoint - GET to retrieve, POST to update
+	http.HandleFunc("/api/survive-config", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		switch r.Method {
+		case "GET":
+			// Return current LibSurvive configuration
+			surviveClientMutex.Lock()
+			var config *SurviveConfig
+			if surviveClient != nil {
+				surviveClient.configMutex.RLock()
+				configCopy := *surviveClient.config
+				surviveClient.configMutex.RUnlock()
+				config = &configCopy
+			} else {
+				config = loadSurviveConfig()
+			}
+			surviveClientMutex.Unlock()
+
+			json.NewEncoder(w).Encode(config)
+
+		case "POST":
+			// Update LibSurvive configuration
+			var newConfig SurviveConfig
+			if err := json.NewDecoder(r.Body).Decode(&newConfig); err != nil {
+				http.Error(w, fmt.Sprintf(`{"error":"Invalid request: %v"}`, err), http.StatusBadRequest)
+				return
+			}
+
+			// Save configuration to file
+			if err := saveSurviveConfig(&newConfig); err != nil {
+				http.Error(w, fmt.Sprintf(`{"error":"Failed to save LibSurvive config: %v"}`, err), http.StatusInternalServerError)
+				return
+			}
+
+			// Update running LibSurvive client
+			surviveClientMutex.Lock()
+			if surviveClient != nil {
+				if err := surviveClient.UpdateConfig(&newConfig); err != nil {
+					surviveClientMutex.Unlock()
+					http.Error(w, fmt.Sprintf(`{"error":"Failed to update LibSurvive client: %v"}`, err), http.StatusInternalServerError)
+					return
+				}
+			}
+			surviveClientMutex.Unlock()
+
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"success": true,
+				"config":  newConfig,
+			})
+
+		default:
+			http.Error(w, `{"error":"Method not allowed"}`, http.StatusMethodNotAllowed)
+		}
+	})
+
+	// LibSurvive status endpoint
+	http.HandleFunc("/api/survive-status", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		surviveClientMutex.Lock()
+		var status SurviveStatus
+		if surviveClient != nil {
+			status = surviveClient.GetStatus()
+		} else {
+			status = SurviveStatus{
+				Enabled:   false,
+				Connected: false,
+			}
+		}
+		surviveClientMutex.Unlock()
+
+		json.NewEncoder(w).Encode(status)
 	})
 
 	// Battery debug endpoint - shows power system data

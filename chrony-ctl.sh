@@ -44,17 +44,18 @@ start_chronyd() {
 
     # Start chronyd daemon
     # -f: config file
-    # -d: don't detach (we handle backgrounding)
     # -U: don't check for root (embedded system)
-    "$CHRONYD_BIN" -U -f "$CONFIG_FILE" >> "$LOG_FILE" 2>&1 &
+    # Note: chronyd daemonizes itself by default, no need for & operator
+    "$CHRONYD_BIN" -U -f "$CONFIG_FILE" >> "$LOG_FILE" 2>&1
 
-    DAEMON_PID=$!
-    echo $DAEMON_PID > "$PID_FILE"
-
-    # Wait for daemon to initialize
+    # Wait for daemon to initialize and daemonize
     sleep 2
 
-    if kill -0 $DAEMON_PID 2>/dev/null; then
+    # Find the actual chronyd PID (chronyd daemonizes, so we need to find it)
+    DAEMON_PID=$(ps | grep '/data/apps/chronyd' | grep -v grep | awk '{print $1}' | head -1)
+
+    if [ -n "$DAEMON_PID" ]; then
+        echo $DAEMON_PID > "$PID_FILE"
         echo "chronyd started successfully (PID: $DAEMON_PID)"
         echo "NTP server listening on UDP :123"
         echo ""
