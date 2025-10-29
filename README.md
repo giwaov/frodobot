@@ -16,6 +16,7 @@ A high-performance web server for the Earth Rover Mini robot that provides real-
 - **GPS Integration**: Reads GPS data from /dev/ttyS2 with NMEA and UBX protocol support
 - **Modern TypeScript Client**: Vite-based web application with 3D visualization
 - **Calibration Tools**: Web-based magnetometer and IMU calibration
+- **GPS Time Synchronization**: Dual-layer time sync with Chrony NTP server (Stratum 1)
 - **Debug Mode**: Real-time console output for troubleshooting
 
 ## Architecture
@@ -219,6 +220,64 @@ Response:
   "last_error": ""
 }
 ```
+
+## GPS Time Synchronization
+
+The rover implements a GPS-based time synchronization system that provides accurate time to the system and distributes it over the network as a Stratum 1 NTP server.
+
+### Features
+
+- **Dual-Layer Architecture**: Initial one-time system time sync + continuous Chrony NTP discipline
+- **Stratum 1 NTP Server**: Direct GPS reference clock (port 123)
+- **Shared Memory Interface**: System V SHM for GPS-to-Chrony communication
+- **chronyc Monitoring**: Full command-line monitoring and management
+- **Automatic Service Management**: Integrated with webserver-ctl.sh lifecycle
+- **Network Time Distribution**: Serves GPS-disciplined time to all devices
+
+### Quick Reference
+
+```bash
+# Check NTP server status
+make status-chrony
+
+# View GPS reference clock
+make sources-chrony
+
+# View connected NTP clients
+make clients-chrony
+
+# View Chrony logs
+make logs-chrony
+```
+
+### Client Configuration
+
+Other devices can sync their time from the rover:
+
+**Linux/macOS:**
+```bash
+# One-time sync
+sudo ntpdate 192.168.11.1
+
+# Or add to /etc/chrony/chrony.conf
+server 192.168.11.1 iburst prefer
+```
+
+**Windows:**
+```powershell
+# PowerShell (as Administrator)
+w32tm /config /manualpeerlist:192.168.11.1 /syncfromflags:manual /reliable:yes /update
+w32tm /resync
+```
+
+### Documentation
+
+For complete documentation, see **[docs/time-synchronization.md](docs/time-synchronization.md)**:
+- Architecture and design details
+- Configuration files and options
+- All monitoring commands
+- Troubleshooting guide
+- Technical implementation details
 
 ## Remote Access via Tailscale VPN
 
@@ -1086,7 +1145,8 @@ frodobot/
 ├── docs/                # Documentation
 │   ├── comms.md        # Network configuration guide
 │   ├── logging.md      # Data logging documentation
-│   └── camera-system.md # Camera system guide
+│   ├── camera-system.md # Camera system guide
+│   └── time-synchronization.md # GPS time sync & NTP server guide
 ├── Makefile            # Build configuration
 ├── .gitmodules         # Git submodule configuration
 └── README.md           # This file

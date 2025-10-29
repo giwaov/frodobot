@@ -31,6 +31,17 @@ TAILSCALE_REMOTE_PATH = /data/apps/tailscale
 TAILSCALE_CTL_SCRIPT = startup-scripts/tailscale-ctl.sh
 TAILSCALE_CTL_REMOTE = /data/apps/tailscale-ctl.sh
 
+# Chrony NTP server settings
+CHRONY_DIR = chrony-4.5-arm
+CHRONYD_BINARY = $(CHRONY_DIR)/chronyd
+CHRONYC_BINARY = $(CHRONY_DIR)/chronyc
+CHRONYD_REMOTE_PATH = /data/apps/chronyd
+CHRONYC_REMOTE_PATH = /data/apps/chronyc
+CHRONY_CONFIG = chrony.conf
+CHRONY_CONFIG_REMOTE = /data/config/chrony.conf
+CHRONY_CTL_SCRIPT = chrony-ctl.sh
+CHRONY_CTL_REMOTE = /data/apps/chrony-ctl.sh
+
 # Version information
 VERSION := 1.0.0
 BUILD_TIME := $(shell date -u '+%Y-%m-%d_%H:%M:%S_UTC')
@@ -39,7 +50,7 @@ GIT_HASH := $(shell git rev-parse --short HEAD 2>/dev/null || echo "no-git")
 # Build flags
 LDFLAGS := -X 'main.Version=$(VERSION)' -X 'main.BuildTime=$(BUILD_TIME)' -X 'main.GitHash=$(GIT_HASH)'
 
-.PHONY: all build build-client build-camera deploy deploy-camera deploy-go2rtc deploy-tailscale start-tailscale stop-tailscale status-tailscale up-tailscale down-tailscale logs-tailscale update-client update-camera restart restart-camera logs logs-camera tail tail-camera status status-camera stop stop-camera clean clean-camera help start update reset
+.PHONY: all build build-client build-camera build-chrony deploy deploy-camera deploy-go2rtc deploy-tailscale deploy-chrony start-tailscale stop-tailscale status-tailscale up-tailscale down-tailscale logs-tailscale start-chrony stop-chrony restart-chrony status-chrony sources-chrony clients-chrony logs-chrony update-client update-camera restart restart-camera logs logs-camera tail tail-camera status status-camera stop stop-camera clean clean-camera help start update reset
 
 # Default target - build both webserver and camera
 all: build build-camera
@@ -178,6 +189,79 @@ logs-tailscale:
 	@echo "Following Tailscale logs from $(DEVICE_IP) (Ctrl+C to exit)..."
 	adb connect $(DEVICE_IP)
 	adb shell "$(TAILSCALE_CTL_REMOTE) logs"
+
+# Build Chrony for ARM
+build-chrony:
+	@echo "Building Chrony NTP server for ARM..."
+	./build-chrony.sh
+	@echo "✓ Chrony built: $(CHRONYD_BINARY), $(CHRONYC_BINARY)"
+
+# Deploy Chrony to device
+deploy-chrony: build-chrony
+	@echo "Connecting to device at $(DEVICE_IP)..."
+	adb connect $(DEVICE_IP)
+	@echo "Pushing chronyd daemon to device..."
+	adb push $(CHRONYD_BINARY) $(CHRONYD_REMOTE_PATH)
+	adb shell "chmod +x $(CHRONYD_REMOTE_PATH)"
+	@echo "Pushing chronyc CLI to device..."
+	adb push $(CHRONYC_BINARY) $(CHRONYC_REMOTE_PATH)
+	adb shell "chmod +x $(CHRONYC_REMOTE_PATH)"
+	@echo "Pushing chrony configuration..."
+	adb push $(CHRONY_CONFIG) $(CHRONY_CONFIG_REMOTE)
+	@echo "Pushing chrony control script..."
+	adb push $(CHRONY_CTL_SCRIPT) $(CHRONY_CTL_REMOTE)
+	adb shell "chmod +x $(CHRONY_CTL_REMOTE)"
+	@echo "Creating chrony state directory..."
+	adb shell "mkdir -p /data/chrony"
+	@echo "✓ Chrony NTP server deployed"
+	@echo ""
+	@echo "Next steps:"
+	@echo "  1. Deploy webserver:         make deploy"
+	@echo "  2. Start NTP server:         make start-chrony"
+	@echo "  3. Check GPS sync status:    make status-chrony"
+	@echo "  4. View connected clients:   make clients-chrony"
+
+# Start Chrony NTP server
+start-chrony:
+	@echo "Starting Chrony NTP server on $(DEVICE_IP)..."
+	adb connect $(DEVICE_IP)
+	adb shell "$(CHRONY_CTL_REMOTE) start"
+
+# Stop Chrony NTP server
+stop-chrony:
+	@echo "Stopping Chrony NTP server on $(DEVICE_IP)..."
+	adb connect $(DEVICE_IP)
+	adb shell "$(CHRONY_CTL_REMOTE) stop"
+
+# Restart Chrony NTP server
+restart-chrony:
+	@echo "Restarting Chrony NTP server on $(DEVICE_IP)..."
+	adb connect $(DEVICE_IP)
+	adb shell "$(CHRONY_CTL_REMOTE) restart"
+
+# Check Chrony status
+status-chrony:
+	@echo "Checking Chrony NTP server status on $(DEVICE_IP)..."
+	adb connect $(DEVICE_IP)
+	adb shell "$(CHRONY_CTL_REMOTE) status"
+
+# Show time sources (GPS)
+sources-chrony:
+	@echo "Showing GPS time sources on $(DEVICE_IP)..."
+	adb connect $(DEVICE_IP)
+	adb shell "$(CHRONY_CTL_REMOTE) sources"
+
+# Show connected NTP clients
+clients-chrony:
+	@echo "Showing connected NTP clients on $(DEVICE_IP)..."
+	adb connect $(DEVICE_IP)
+	adb shell "$(CHRONY_CTL_REMOTE) clients"
+
+# View Chrony logs
+logs-chrony:
+	@echo "Following Chrony logs from $(DEVICE_IP) (Ctrl+C to exit)..."
+	adb connect $(DEVICE_IP)
+	adb shell "$(CHRONY_CTL_REMOTE) logs"
 
 # Update only client files (faster iteration on client changes)
 update-client: build-client

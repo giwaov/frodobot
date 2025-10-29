@@ -255,6 +255,12 @@ func main() {
 	stateEstimator = estimation.NewStateEstimator()
 	log.Println("State estimator initialized (waiting for first GPS fix)")
 
+	// Initialize Chrony shared memory for NTP server
+	if err := initChronySHM(); err != nil {
+		log.Printf("Warning: Failed to initialize Chrony shared memory: %v", err)
+		log.Printf("NTP server functionality will not be available")
+	}
+
 	// Initialize camera manager
 	if err := initCameraManager(); err != nil {
 		log.Printf("Warning: Failed to initialize camera manager: %v", err)

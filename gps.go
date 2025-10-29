@@ -4,9 +4,12 @@ import (
 	"bufio"
 	"fmt"
 	"log"
+	"os/exec"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
+	"unsafe"
 
 	"frodobot-server/estimation"
 	"github.com/adrianmo/go-nmea"
@@ -34,6 +37,8 @@ type GPSData struct {
 	SNRValues  []SatelliteSNR // Individual satellite SNR values
 	Heading    float64        // GPS heading/Course Over Ground in degrees (0-360, only valid when moving)
 	Speed      float64        // GPS speed in meters/second
+	GPSTime    time.Time      // UTC time from GPS
+	TimeValid  bool           // Whether GPS time is valid
 	snrSum     float64        // Internal: sum of SNR values
 	snrCount   int            // Internal: count of satellites with SNR
 }
@@ -41,7 +46,35 @@ type GPSData struct {
 var (
 	gpsSerialPort      *serial.Port
 	gpsSerialPortMutex sync.Mutex
+
+	// Time sync state (process-level)
+	timeSyncStartTime    time.Time
+	timeSyncDone         bool
+	lastSyncedFixQuality int
+	timeSyncMutex        sync.Mutex
+
+	// Chrony NTP shared memory
+	chronySHM     *chronySHMSegment
+	chronySHMAddr uintptr
 )
+
+// chronySHMSegment represents the Chrony shared memory structure for GPS time reference
+// This matches the layout expected by Chrony's SHM refclock driver (struct shmTime)
+type chronySHMSegment struct {
+	mode                  int32 // 0 = invalid, 1 = valid
+	count                 int32 // incremented on each update
+	clockTimeStampSec     int32 // GPS time seconds since Unix epoch (time_t on ARM32)
+	clockTimeStampUSec    int32 // GPS time microseconds
+	receiveTimeStampSec   int32 // System time seconds when GPS time was received
+	receiveTimeStampUSec  int32 // System time microseconds
+	leap                  int32 // leap second indicator (0 = none)
+	precision             int32 // time precision in nanoseconds
+	nsamples              int32 // number of samples
+	valid                 int32 // 0 = invalid, 1 = valid (volatile in C)
+	clockTimeStampNSec    int32 // GPS time nanoseconds
+	receiveTimeStampNSec  int32 // System time nanoseconds
+	dummy                 [8]int32 // padding to match Chrony's structure (80 bytes total)
+}
 
 // Parse NMEA GGA sentence using go-nmea library
 func parseGGA(sentence string) *GPSData {
@@ -129,7 +162,166 @@ func parseRMC(sentence string, gpsData *GPSData) {
 	if rmc.Validity == "A" { // A = valid, V = invalid
 		gpsData.Heading = rmc.Course   // Course Over Ground in degrees
 		gpsData.Speed = rmc.Speed * 0.514444 // Convert knots to m/s
+
+		// Extract UTC time from GPS
+		if rmc.Time.Valid && rmc.Date.Valid {
+			// Use current year as reference for nmea.DateTime
+			gpsData.GPSTime = nmea.DateTime(time.Now().Year(), rmc.Date, rmc.Time)
+			gpsData.TimeValid = true
+		}
 	}
+}
+
+// setSystemTime sets the system clock using the date command
+func setSystemTime(gpsTime time.Time) error {
+	// Format time as "YYYY-MM-DD HH:MM:SS"
+	timeStr := gpsTime.UTC().Format("2006-01-02 15:04:05")
+	cmd := exec.Command("date", "-s", timeStr)
+	return cmd.Run()
+}
+
+// syncSystemTimeFromGPS synchronizes system time from GPS with intelligent logic:
+// - Waits up to 5 minutes from process start for best fix quality
+// - Syncs exactly once per process (never syncs again after first sync)
+func syncSystemTimeFromGPS(gpsTime time.Time, fixQuality int) {
+	timeSyncMutex.Lock()
+	defer timeSyncMutex.Unlock()
+
+	// If already synced, do nothing
+	if timeSyncDone {
+		return
+	}
+
+	// Initialize start time on first call
+	if timeSyncStartTime.IsZero() {
+		timeSyncStartTime = time.Now()
+		log.Println("GPS time sync: Waiting up to 5 minutes for best fix quality...")
+	}
+
+	// Check if GPS has valid fix
+	if fixQuality == 0 {
+		return // No GPS fix yet
+	}
+
+	// Track the best fix quality we've seen
+	if fixQuality > lastSyncedFixQuality {
+		lastSyncedFixQuality = fixQuality
+	}
+
+	// Calculate time since sync started
+	elapsed := time.Since(timeSyncStartTime)
+
+	// Sync once the 5-minute window has elapsed
+	if elapsed >= 5*time.Minute {
+		if err := setSystemTime(gpsTime); err != nil {
+			log.Printf("GPS time sync: Failed to set system time: %v", err)
+		} else {
+			log.Printf("GPS time sync: System time synchronized to %s UTC (fix quality %d)",
+				gpsTime.UTC().Format("2006-01-02 15:04:05"), lastSyncedFixQuality)
+			timeSyncDone = true
+		}
+	}
+}
+
+// initChronySHM initializes shared memory segment for Chrony NTP server
+// Creates System V shared memory that Chrony can read to use GPS as time reference
+func initChronySHM() error {
+	// System V shared memory key for Chrony SHM unit 0
+	// 'NTP0' = 0x4e545030
+	const shmKey = 0x4e545030
+
+	// Get or create shared memory segment
+	// IPC_CREAT = 01000 (octal) = 0x200 (create if doesn't exist)
+	const IPC_CREAT = 0x200
+	shmid, _, errno := syscall.Syscall(
+		syscall.SYS_SHMGET,
+		uintptr(shmKey),
+		unsafe.Sizeof(chronySHMSegment{}),
+		0600|IPC_CREAT, // 0600 to match Chrony's default permissions
+	)
+
+	if int(shmid) == -1 {
+		return fmt.Errorf("shmget failed: %v", errno)
+	}
+
+	// Attach to shared memory
+	addr, _, errno := syscall.Syscall(
+		syscall.SYS_SHMAT,
+		shmid,
+		0,
+		0,
+	)
+
+	if int(addr) == -1 {
+		return fmt.Errorf("shmat failed: %v", errno)
+	}
+
+	// Store pointer and address
+	chronySHMAddr = addr
+	chronySHM = (*chronySHMSegment)(unsafe.Pointer(addr))
+
+	// Initialize to invalid state
+	chronySHM.mode = 0
+	chronySHM.count = 0
+	chronySHM.valid = 0
+
+	log.Println("Chrony shared memory initialized (SHM segment 0 for NTP)")
+	return nil
+}
+
+// updateChronySHM updates the shared memory with current GPS time
+// This is called each time we receive a valid GPS time from RMC sentences
+func updateChronySHM(gpsTime time.Time, fixQuality int) {
+	if chronySHM == nil {
+		return // Shared memory not initialized
+	}
+
+	// Only update if GPS has valid fix
+	if fixQuality == 0 {
+		chronySHM.mode = 0  // Mark as invalid
+		chronySHM.valid = 0 // Mark invalid
+		return
+	}
+
+	systemTime := time.Now()
+
+	// Atomic update sequence (mark invalid during update)
+	chronySHM.count++
+	chronySHM.mode = 0   // Invalid during update
+	chronySHM.valid = 0  // Mark invalid
+
+	// Set GPS clock timestamp (seconds + microseconds + nanoseconds)
+	chronySHM.clockTimeStampSec = int32(gpsTime.Unix())
+	chronySHM.clockTimeStampUSec = int32(gpsTime.Nanosecond() / 1000)
+	chronySHM.clockTimeStampNSec = int32(gpsTime.Nanosecond() % 1000)
+
+	// Set system receive timestamp (seconds + microseconds + nanoseconds)
+	chronySHM.receiveTimeStampSec = int32(systemTime.Unix())
+	chronySHM.receiveTimeStampUSec = int32(systemTime.Nanosecond() / 1000)
+	chronySHM.receiveTimeStampNSec = int32(systemTime.Nanosecond() % 1000)
+
+	// Set leap second indicator
+	chronySHM.leap = 0 // No leap second
+
+	// Set precision based on fix quality (in nanoseconds)
+	// RTK Fixed: 50ns, RTK Float: 100ns, DGPS: 500ns, GPS: 1ms
+	switch fixQuality {
+	case 4: // RTK Fixed
+		chronySHM.precision = 50 // 50 nanoseconds
+	case 5: // RTK Float
+		chronySHM.precision = 100 // 100 nanoseconds
+	case 2: // DGPS
+		chronySHM.precision = 500 // 500 nanoseconds
+	default: // Standard GPS
+		chronySHM.precision = 1000000 // 1 millisecond
+	}
+
+	// Set nsamples (always 1 for GPS)
+	chronySHM.nsamples = 1
+
+	// Mark valid
+	chronySHM.mode = 1
+	chronySHM.valid = 1
 }
 
 // getGPSSerialPort returns the shared GPS serial port, opening it if needed
@@ -250,6 +442,14 @@ func gpsReaderLoop(gpsData *GPSData, gpsMutex *sync.RWMutex) {
 							FixQuality: gps.FixQuality,
 							Timestamp:  time.Now(),
 						})
+					}
+
+					// Synchronize system time from GPS if we have valid time
+					if tempGPS.TimeValid && gps.FixQuality > 0 {
+						syncSystemTimeFromGPS(tempGPS.GPSTime, gps.FixQuality)
+
+						// Update Chrony shared memory for NTP server
+						updateChronySHM(tempGPS.GPSTime, gps.FixQuality)
 					}
 
 					// Reset tempGPS for next GSV cycle

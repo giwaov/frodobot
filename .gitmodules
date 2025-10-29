@@ -4,3 +4,6 @@
 [submodule "lib/libsurvive"]
 	path = lib/libsurvive
 	url = https://github.com/collabora/libsurvive
+[submodule "lib/chrony"]
+	path = lib/chrony
+	url = https://gitlab.com/chrony/chrony.git

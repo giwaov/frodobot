@@ -1,5 +1,5 @@
 #!/bin/sh
-# Frodobot Web Server, Camera Daemon, go2rtc & Tailscale Control Script
+# Frodobot Web Server, Camera Daemon, go2rtc, Tailscale & Chrony NTP Control Script
 # Usage: webserver-ctl.sh {start|stop|restart|status|logs|monitor}
 
 WEBSERVER_BIN="/data/apps/webserver"
@@ -9,6 +9,7 @@ CAMERA_CTL="/data/apps/camera-daemon-ctl.sh"
 GO2RTC_CTL="/data/apps/go2rtc-ctl.sh"
 TAILSCALE_CTL="/data/apps/tailscale-ctl.sh"
 TAILSCALE_AUTHKEY="tskey-auth-kMWHFdgTWw11CNTRL-JN9eZYBcA8E49J8c4PmY8EWiFP3Lqn26E"
+CHRONY_CTL="/data/apps/chrony-ctl.sh"
 MONITOR_LOG="/data/webserver-monitor.log"
 
 get_pid() {
@@ -134,6 +135,12 @@ start_webserver() {
             fi
         fi
 
+        # Start Chrony NTP server if control script exists
+        if [ -x "$CHRONY_CTL" ]; then
+            echo ""
+            "$CHRONY_CTL" start
+        fi
+
         return 0
     else
         echo "Failed to start web server. Check logs:"
@@ -148,6 +155,12 @@ stop_webserver() {
     if [ -x "$TAILSCALE_CTL" ]; then
         echo "=== Stopping Tailscale VPN ==="
         "$TAILSCALE_CTL" stop
+        echo ""
+    fi
+
+    # Stop Chrony NTP server if control script exists
+    if [ -x "$CHRONY_CTL" ]; then
+        "$CHRONY_CTL" stop
         echo ""
     fi
 
@@ -235,6 +248,13 @@ status_webserver() {
         "$TAILSCALE_CTL" status
     fi
 
+    # Show Chrony NTP server status if control script exists
+    if [ -x "$CHRONY_CTL" ]; then
+        echo ""
+        echo "=== Chrony NTP Server ==="
+        "$CHRONY_CTL" status
+    fi
+
     if is_running; then
         return 0
     else
@@ -273,6 +293,7 @@ monitor_services() {
     CAMERA_FAILURES=0
     GO2RTC_FAILURES=0
     TAILSCALE_FAILURES=0
+    CHRONY_FAILURES=0
     MAX_FAILURES=5
 
     # Give services time to start during boot (wait 30 seconds before monitoring)
@@ -407,6 +428,34 @@ monitor_services() {
                 if [ "$TAILSCALE_FAILURES" -gt 0 ]; then
                     log_monitor "Tailscale recovered (was at $TAILSCALE_FAILURES failures)"
                     TAILSCALE_FAILURES=0
+                fi
+            fi
+        fi
+
+        # Check Chrony NTP server if control script exists
+        if [ -x "$CHRONY_CTL" ]; then
+            if ! "$CHRONY_CTL" status > /dev/null 2>&1; then
+                CHRONY_FAILURES=$((CHRONY_FAILURES + 1))
+
+                if [ "$CHRONY_FAILURES" -le "$MAX_FAILURES" ]; then
+                    log_monitor "CRASH DETECTED: Chrony NTP server not running (failure $CHRONY_FAILURES/$MAX_FAILURES)"
+                    log_monitor "Restarting Chrony..."
+
+                    "$CHRONY_CTL" start >> "$MONITOR_LOG" 2>&1
+
+                    if "$CHRONY_CTL" status > /dev/null 2>&1; then
+                        log_monitor "Chrony restarted successfully"
+                        CHRONY_FAILURES=0
+                    else
+                        log_monitor "ERROR: Failed to restart Chrony"
+                    fi
+                else
+                    log_monitor "CRITICAL: Chrony failed $MAX_FAILURES times, continuing to monitor other services"
+                fi
+            else
+                if [ "$CHRONY_FAILURES" -gt 0 ]; then
+                    log_monitor "Chrony recovered (was at $CHRONY_FAILURES failures)"
+                    CHRONY_FAILURES=0
                 fi
             fi
         fi
