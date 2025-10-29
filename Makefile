@@ -42,6 +42,12 @@ CHRONY_CONFIG_REMOTE = /data/config/chrony.conf
 CHRONY_CTL_SCRIPT = chrony-ctl.sh
 CHRONY_CTL_REMOTE = /data/apps/chrony-ctl.sh
 
+# LibSurvive server settings (runs on host)
+SURVIVE_SERVER_DIR = survive-server
+SURVIVE_BUILD_DIR = $(SURVIVE_SERVER_DIR)/build
+SURVIVE_BINARY = $(SURVIVE_BUILD_DIR)/survive-server
+SURVIVE_CTL_SCRIPT = survive-server-ctl.sh
+
 # Version information
 VERSION := 1.0.0
 BUILD_TIME := $(shell date -u '+%Y-%m-%d_%H:%M:%S_UTC')
@@ -50,7 +56,7 @@ GIT_HASH := $(shell git rev-parse --short HEAD 2>/dev/null || echo "no-git")
 # Build flags
 LDFLAGS := -X 'main.Version=$(VERSION)' -X 'main.BuildTime=$(BUILD_TIME)' -X 'main.GitHash=$(GIT_HASH)'
 
-.PHONY: all build build-client build-camera build-chrony deploy deploy-camera deploy-go2rtc deploy-tailscale deploy-chrony start-tailscale stop-tailscale status-tailscale up-tailscale down-tailscale logs-tailscale start-chrony stop-chrony restart-chrony status-chrony sources-chrony clients-chrony logs-chrony update-client update-camera restart restart-camera logs logs-camera tail tail-camera status status-camera stop stop-camera clean clean-camera help start update reset
+.PHONY: all build build-client build-camera build-chrony build-survive-server build-libsurvive deploy deploy-camera deploy-go2rtc deploy-tailscale deploy-chrony start-tailscale stop-tailscale status-tailscale up-tailscale down-tailscale logs-tailscale start-chrony stop-chrony restart-chrony status-chrony sources-chrony clients-chrony logs-chrony start-survive-server stop-survive-server restart-survive-server status-survive-server logs-survive-server update-client update-camera restart restart-camera logs logs-camera tail tail-camera status status-camera stop stop-camera clean clean-camera clean-survive-server help start update reset
 
 # Default target - build both webserver and camera
 all: build build-camera
@@ -379,6 +385,56 @@ test-local:
 	@echo "Building and running locally..."
 	go run webserver.go
 
+# ==================== LibSurvive Server Targets (Host Machine) ====================
+
+# Build libsurvive library
+build-libsurvive:
+	@echo "Building libsurvive..."
+	@if [ ! -d "lib/libsurvive" ]; then \
+		echo "Error: libsurvive submodule not found"; \
+		echo "Run: git submodule update --init --recursive"; \
+		exit 1; \
+	fi
+	cd lib/libsurvive && make
+	@echo "✓ libsurvive built"
+
+# Build survive-server
+build-survive-server: build-libsurvive
+	@echo "Building survive-server..."
+	@mkdir -p $(SURVIVE_BUILD_DIR)
+	cd $(SURVIVE_BUILD_DIR) && cmake .. && make
+	@echo "✓ survive-server built: $(SURVIVE_BINARY)"
+
+# Start survive-server
+start-survive-server:
+	@./$(SURVIVE_CTL_SCRIPT) start
+
+# Stop survive-server
+stop-survive-server:
+	@./$(SURVIVE_CTL_SCRIPT) stop
+
+# Restart survive-server
+restart-survive-server:
+	@./$(SURVIVE_CTL_SCRIPT) restart
+
+# Show survive-server status
+status-survive-server:
+	@./$(SURVIVE_CTL_SCRIPT) status
+
+# Show survive-server logs
+logs-survive-server:
+	@./$(SURVIVE_CTL_SCRIPT) logs
+
+# Follow survive-server logs
+tail-survive-server:
+	@./$(SURVIVE_CTL_SCRIPT) logs -f
+
+# Clean survive-server build
+clean-survive-server:
+	@echo "Cleaning survive-server build..."
+	rm -rf $(SURVIVE_BUILD_DIR)
+	@echo "✓ survive-server clean complete"
+
 # Show help
 help:
 	@echo "Frodobot Web Server & Camera Daemon - Makefile Commands"
@@ -412,6 +468,17 @@ help:
 	@echo "  status-camera    - Check if camera daemon is running"
 	@echo "  stop-camera      - Stop camera daemon"
 	@echo "  clean-camera     - Remove camera build files"
+	@echo ""
+	@echo "=== LibSurvive Server Targets (Host Machine) ==="
+	@echo "  build-libsurvive      - Build libsurvive library"
+	@echo "  build-survive-server  - Build survive-server for position tracking"
+	@echo "  start-survive-server  - Start survive-server"
+	@echo "  stop-survive-server   - Stop survive-server"
+	@echo "  restart-survive-server - Restart survive-server"
+	@echo "  status-survive-server - Check survive-server status"
+	@echo "  logs-survive-server   - View survive-server logs"
+	@echo "  tail-survive-server   - Follow survive-server logs"
+	@echo "  clean-survive-server  - Clean survive-server build"
 	@echo ""
 	@echo "=== Other Targets ==="
 	@echo "  reset            - Reset ADB connection (useful when ADB gets stuck)"
