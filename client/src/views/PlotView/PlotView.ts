@@ -931,8 +931,9 @@ export class PlotView implements View {
         data.survive_pose.object.position &&
         Array.isArray(data.survive_pose.object.position) &&
         data.survive_pose.object.position.length >= 2) {
-      const x = data.survive_pose.object.position[0];
-      const y = data.survive_pose.object.position[1];
+      // Flip X and Y: plot Y on X-axis and -X on Y-axis
+      const x = data.survive_pose.object.position[1];
+      const y = -data.survive_pose.object.position[0];
 
       // Append to historical path trail
       this.positionXYDataSeries.append(x, y);
