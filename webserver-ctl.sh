@@ -10,6 +10,7 @@ GO2RTC_CTL="/data/apps/go2rtc-ctl.sh"
 TAILSCALE_CTL="/data/apps/tailscale-ctl.sh"
 TAILSCALE_AUTHKEY="tskey-auth-kMWHFdgTWw11CNTRL-JN9eZYBcA8E49J8c4PmY8EWiFP3Lqn26E"
 CHRONY_CTL="/data/apps/chrony-ctl.sh"
+CONTROL_CTL="/data/apps/frodo-control-ctl.sh"
 MONITOR_LOG="/data/webserver-monitor.log"
 
 get_pid() {
@@ -143,6 +144,12 @@ start_webserver() {
             "$GO2RTC_CTL" start
         fi
 
+        # Start frodo-control if control script exists
+        if [ -x "$CONTROL_CTL" ]; then
+            echo ""
+            "$CONTROL_CTL" start
+        fi
+
         return 0
     else
         echo "Failed to start web server. Check logs:"
@@ -153,7 +160,14 @@ start_webserver() {
 }
 
 stop_webserver() {
-    # Stop Tailscale first if control script exists
+    # Stop frodo-control first if control script exists
+    if [ -x "$CONTROL_CTL" ]; then
+        echo "=== Stopping Frodo Control ==="
+        "$CONTROL_CTL" stop
+        echo ""
+    fi
+
+    # Stop Tailscale if control script exists
     if [ -x "$TAILSCALE_CTL" ]; then
         echo "=== Stopping Tailscale VPN ==="
         "$TAILSCALE_CTL" stop
@@ -257,6 +271,13 @@ status_webserver() {
         "$CHRONY_CTL" status
     fi
 
+    # Show Frodo Control status if control script exists
+    if [ -x "$CONTROL_CTL" ]; then
+        echo ""
+        echo "=== Frodo Control (FRC Controller) ==="
+        "$CONTROL_CTL" status
+    fi
+
     if is_running; then
         return 0
     else
@@ -296,6 +317,7 @@ monitor_services() {
     GO2RTC_FAILURES=0
     TAILSCALE_FAILURES=0
     CHRONY_FAILURES=0
+    CONTROL_FAILURES=0
     MAX_FAILURES=5
 
     # Give services time to start during boot (wait 30 seconds before monitoring)
@@ -462,6 +484,37 @@ monitor_services() {
             fi
         fi
 
+        # Check Frodo Control (FRC controller) if control script exists
+        if [ -x "$CONTROL_CTL" ]; then
+            if ! "$CONTROL_CTL" status > /dev/null 2>&1; then
+                CONTROL_FAILURES=$((CONTROL_FAILURES + 1))
+
+                if [ "$CONTROL_FAILURES" -le "$MAX_FAILURES" ]; then
+                    log_monitor "CRASH DETECTED: Frodo Control not running (failure $CONTROL_FAILURES/$MAX_FAILURES)"
+                    log_monitor "Restarting Frodo Control..."
+
+                    "$CONTROL_CTL" start >> "$MONITOR_LOG" 2>&1
+
+                    # Wait a moment for service to stabilize
+                    sleep 3
+
+                    if "$CONTROL_CTL" status > /dev/null 2>&1; then
+                        log_monitor "Frodo Control restarted successfully"
+                        CONTROL_FAILURES=0
+                    else
+                        log_monitor "ERROR: Failed to restart Frodo Control"
+                    fi
+                else
+                    log_monitor "CRITICAL: Frodo Control failed $MAX_FAILURES times, continuing to monitor other services"
+                fi
+            else
+                if [ "$CONTROL_FAILURES" -gt 0 ]; then
+                    log_monitor "Frodo Control recovered (was at $CONTROL_FAILURES failures)"
+                    CONTROL_FAILURES=0
+                fi
+            fi
+        fi
+
         # Check every 10 seconds
         sleep 10
     done
@@ -514,10 +567,10 @@ case "$1" in
         echo "Usage: $0 {start|debug|stop|restart|status|logs|monitor}"
         echo ""
         echo "Commands:"
-        echo "  start           - Start web server, camera daemon, go2rtc, Tailscale, and Chrony"
+        echo "  start           - Start all services (webserver, camera, go2rtc, Tailscale, Chrony, frodo-control)"
         echo "  start --monitor - Start services and monitor for crashes (auto-restart)"
         echo "  debug           - Start web server in DEBUG mode (verbose logging)"
-        echo "  stop            - Stop all services (Tailscale, Chrony, go2rtc, camera, webserver)"
+        echo "  stop            - Stop all services (frodo-control, Tailscale, Chrony, go2rtc, camera, webserver)"
         echo "  restart         - Restart all services"
         echo "  restart debug   - Restart all services in DEBUG mode"
         echo "  status          - Check status of all services"
@@ -536,9 +589,11 @@ case "$1" in
         echo ""
         echo "Service logs:"
         echo "  Web server:    /data/webserver.log"
+        echo "  Frodo Control: /data/frodo-control.log"
         echo "  Camera daemon: /data/camera-daemon.log"
         echo "  go2rtc:        /data/go2rtc.log"
         echo "  Tailscale:     /data/tailscale.log"
+        echo "  Chrony:        /data/chrony.log"
         echo "  Monitor:       /data/webserver-monitor.log"
         exit 1
         ;;

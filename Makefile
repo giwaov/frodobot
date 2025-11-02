@@ -48,6 +48,19 @@ SURVIVE_BUILD_DIR = $(SURVIVE_SERVER_DIR)/build
 SURVIVE_BINARY = $(SURVIVE_BUILD_DIR)/survive-server
 SURVIVE_CTL_SCRIPT = survive-server-ctl.sh
 
+# Frodo control (FRC-based controller)
+CONTROL_DIR = frodo-control
+CONTROL_BUILD_DIR_ARM = $(CONTROL_DIR)/build-arm
+CONTROL_BUILD_DIR_X86 = $(CONTROL_DIR)/build
+CONTROL_BINARY_ARM = $(CONTROL_BUILD_DIR_ARM)/frodo-control
+CONTROL_BINARY_X86 = $(CONTROL_BUILD_DIR_X86)/frodo-control
+CONTROL_TOOLCHAIN = $(CONTROL_DIR)/arm-toolchain.cmake
+CONTROL_REMOTE_PATH = /data/apps/frodo-control
+CONTROL_LOG_PATH = /data/frodo-control.log
+CONTROL_CTL_SCRIPT = frodo-control-ctl.sh
+CONTROL_CTL_REMOTE = /data/apps/frodo-control-ctl.sh
+ARM_SYSROOT = $(PWD)/arm-sysroot
+
 # Version information
 VERSION := 1.0.0
 BUILD_TIME := $(shell date -u '+%Y-%m-%d_%H:%M:%S_UTC')
@@ -56,7 +69,7 @@ GIT_HASH := $(shell git rev-parse --short HEAD 2>/dev/null || echo "no-git")
 # Build flags
 LDFLAGS := -X 'main.Version=$(VERSION)' -X 'main.BuildTime=$(BUILD_TIME)' -X 'main.GitHash=$(GIT_HASH)'
 
-.PHONY: all build build-client build-camera build-chrony build-survive-server build-libsurvive deploy deploy-camera deploy-go2rtc deploy-tailscale deploy-chrony start-tailscale stop-tailscale status-tailscale up-tailscale down-tailscale logs-tailscale start-chrony stop-chrony restart-chrony status-chrony sources-chrony clients-chrony logs-chrony start-survive-server stop-survive-server restart-survive-server status-survive-server logs-survive-server update-client update-camera restart restart-camera logs logs-camera tail tail-camera status status-camera stop stop-camera clean clean-camera clean-survive-server help start update reset
+.PHONY: all build build-client build-camera build-chrony build-survive-server build-libsurvive build-control deploy deploy-camera deploy-go2rtc deploy-tailscale deploy-chrony deploy-control start-tailscale stop-tailscale status-tailscale up-tailscale down-tailscale logs-tailscale start-chrony stop-chrony restart-chrony status-chrony sources-chrony clients-chrony logs-chrony start-survive-server stop-survive-server restart-survive-server status-survive-server logs-survive-server start-control stop-control restart-control status-control logs-control update-client update-camera restart restart-camera logs logs-camera tail tail-camera status status-camera stop stop-camera clean clean-camera clean-survive-server clean-control help start update reset
 
 # Default target - build both webserver and camera
 all: build build-camera
@@ -435,9 +448,110 @@ clean-survive-server:
 	rm -rf $(SURVIVE_BUILD_DIR)
 	@echo "✓ survive-server clean complete"
 
+# ==================== Frodo Control Targets (FRC Controller - Device) ====================
+
+# Build frodo-control for ARM (cross-compilation with static linking)
+build-control-arm:
+	@echo "Building frodo-control for ARM with static linking..."
+	@if [ ! -f "$(CONTROL_TOOLCHAIN)" ]; then \
+		echo "Error: ARM toolchain file not found: $(CONTROL_TOOLCHAIN)"; \
+		exit 1; \
+	fi
+	@if [ ! -d "$(ARM_SYSROOT)" ]; then \
+		echo "Error: ARM sysroot not found: $(ARM_SYSROOT)"; \
+		echo "Please build ARM dependencies first (protobuf, zlib, WPILib)"; \
+		exit 1; \
+	fi
+	@mkdir -p $(CONTROL_BUILD_DIR_ARM)
+	cd $(CONTROL_BUILD_DIR_ARM) && \
+		cmake .. \
+			-DCMAKE_TOOLCHAIN_FILE=../arm-toolchain.cmake \
+			-DCMAKE_BUILD_TYPE=Release && \
+		make -j$$(nproc)
+	@echo "✓ ARM binary built: $(CONTROL_BINARY_ARM) ($$(du -h $(CONTROL_BINARY_ARM) | cut -f1))"
+	@echo "  Architecture: $$(file $(CONTROL_BINARY_ARM) | cut -d: -f2)"
+	@echo "  Dynamic deps: $$(readelf -d $(CONTROL_BINARY_ARM) | grep NEEDED | wc -l) (system libs only)"
+
+# Build frodo-control for x86_64 (local testing)
+build-control-x86:
+	@echo "Building frodo-control for x86_64 (local testing)..."
+	@mkdir -p $(CONTROL_BUILD_DIR_X86)
+	cd $(CONTROL_BUILD_DIR_X86) && \
+		cmake .. -DCMAKE_BUILD_TYPE=Release && \
+		make -j$$(nproc)
+	@echo "✓ x86_64 binary built: $(CONTROL_BINARY_X86)"
+
+# Alias for backward compatibility and quick ARM build
+build-control: build-control-arm
+
+# Deploy frodo-control to device
+deploy-control: build-control-arm
+	@echo "Connecting to device at $(DEVICE_IP)..."
+	adb connect $(DEVICE_IP)
+	@echo "Pushing frodo-control ARM binary to device..."
+	adb push $(CONTROL_BINARY_ARM) $(CONTROL_REMOTE_PATH)
+	adb shell "chmod +x $(CONTROL_REMOTE_PATH)"
+	@echo "Pushing control script..."
+	adb push $(CONTROL_CTL_SCRIPT) $(CONTROL_CTL_REMOTE)
+	adb shell "chmod +x $(CONTROL_CTL_REMOTE)"
+	@echo "✓ Frodo control deployed"
+	@echo ""
+	@echo "Next steps:"
+	@echo "  1. Start webserver:      make start"
+	@echo "  2. Start frodo-control:  make start-control"
+	@echo "  3. Check status:         make status-control"
+
+# Start frodo-control
+start-control:
+	@echo "Starting frodo control on $(DEVICE_IP)..."
+	adb connect $(DEVICE_IP)
+	adb shell "$(CONTROL_CTL_REMOTE) start"
+
+# Stop frodo-control
+stop-control:
+	@echo "Stopping frodo control on $(DEVICE_IP)..."
+	adb connect $(DEVICE_IP)
+	adb shell "$(CONTROL_CTL_REMOTE) stop"
+
+# Restart frodo-control
+restart-control:
+	@echo "Restarting frodo control on $(DEVICE_IP)..."
+	adb connect $(DEVICE_IP)
+	adb shell "$(CONTROL_CTL_REMOTE) restart"
+
+# Show frodo-control status
+status-control:
+	@echo "Checking frodo control status on $(DEVICE_IP)..."
+	adb connect $(DEVICE_IP)
+	adb shell "$(CONTROL_CTL_REMOTE) status"
+
+# Show frodo-control logs
+logs-control:
+	@echo "Following frodo control logs from $(DEVICE_IP) (Ctrl+C to exit)..."
+	adb connect $(DEVICE_IP)
+	adb shell "$(CONTROL_CTL_REMOTE) logs"
+
+# Clean frodo-control build files
+clean-control:
+	@echo "Cleaning frodo-control build files..."
+	rm -rf $(CONTROL_BUILD_DIR_ARM) $(CONTROL_BUILD_DIR_X86)
+	@echo "✓ frodo-control clean complete"
+
+# Clean frodo-control ARM build only
+clean-control-arm:
+	@echo "Cleaning ARM build..."
+	rm -rf $(CONTROL_BUILD_DIR_ARM)
+	@echo "✓ ARM build clean complete"
+
+# Clean frodo-control x86 build only
+clean-control-x86:
+	@echo "Cleaning x86 build..."
+	rm -rf $(CONTROL_BUILD_DIR_X86)
+	@echo "✓ x86 build clean complete"
+
 # Show help
 help:
-	@echo "Frodobot Web Server & Camera Daemon - Makefile Commands"
+	@echo "Frodobot Web Server, Camera Daemon & FRC Control - Makefile Commands"
 	@echo ""
 	@echo "Usage: make [target] [DEVICE_IP=x.x.x.x]"
 	@echo ""
@@ -479,6 +593,20 @@ help:
 	@echo "  logs-survive-server   - View survive-server logs"
 	@echo "  tail-survive-server   - Follow survive-server logs"
 	@echo "  clean-survive-server  - Clean survive-server build"
+	@echo ""
+	@echo "=== Frodo Control Targets (FRC Controller - Device) ==="
+	@echo "  build-control-arm     - Build ARM binary with static linking (for device)"
+	@echo "  build-control-x86     - Build x86_64 binary for local testing"
+	@echo "  build-control         - Alias for build-control-arm"
+	@echo "  deploy-control        - Build and deploy ARM binary to device"
+	@echo "  start-control         - Start frodo-control on device"
+	@echo "  stop-control          - Stop frodo-control on device"
+	@echo "  restart-control       - Restart frodo-control on device"
+	@echo "  status-control        - Check frodo-control status"
+	@echo "  logs-control          - Follow frodo-control logs"
+	@echo "  clean-control         - Clean all frodo-control build files"
+	@echo "  clean-control-arm     - Clean ARM build only"
+	@echo "  clean-control-x86     - Clean x86 build only"
 	@echo ""
 	@echo "=== Other Targets ==="
 	@echo "  reset            - Reset ADB connection (useful when ADB gets stuck)"

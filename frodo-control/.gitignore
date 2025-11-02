@@ -1,0 +1,24 @@
+# Build output
+build/
+*.o
+*.a
+
+# CMake generated files
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+Makefile
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Binaries
+frodo-control
+*.exe
+
+# Log files
+*.log
