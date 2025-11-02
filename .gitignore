@@ -9,3 +9,5 @@ webserver
 client/dist
 camera-daemon/build
 survive-server/build
+frodo-control/build
+frodo-control/build-arm
