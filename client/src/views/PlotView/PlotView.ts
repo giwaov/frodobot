@@ -41,6 +41,7 @@ export class PlotView implements View {
   private velocityDataSeries: Map<string, XyDataSeries> = new Map();
   private positionXYDataSeries?: XyDataSeries;
   private positionXYCurrentDataSeries?: XyDataSeries;
+  private headingArrowSvg?: SVGSVGElement;
   private positionTimeDataSeries: Map<string, XyDataSeries> = new Map();
   private gpsCoordDataSeries: Map<string, XyDataSeries> = new Map();
   private estimatedVelDataSeries: Map<string, XyDataSeries> = new Map();
@@ -374,6 +375,9 @@ export class PlotView implements View {
     });
     sciChartSurface.renderableSeries.add(currentPositionLine);
 
+    // Create SVG overlay for heading indicator
+    this.createHeadingArrowOverlay(chartDiv);
+
     // Add interactivity
     sciChartSurface.chartModifiers.add(
       new ZoomPanModifier(),
@@ -386,6 +390,60 @@ export class PlotView implements View {
         crosshairStroke: '#60a5fa',
       })
     );
+  }
+
+  private createHeadingArrowOverlay(chartDiv: HTMLDivElement): void {
+    // Create SVG overlay positioned absolutely over the chart
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.style.position = 'absolute';
+    svg.style.top = '0';
+    svg.style.left = '0';
+    svg.style.width = '100%';
+    svg.style.height = '100%';
+    svg.style.pointerEvents = 'none';  // Allow mouse events to pass through to chart
+    svg.style.zIndex = '10';  // Place above chart
+
+    // Create arrow group
+    const arrowGroup = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    arrowGroup.setAttribute('id', 'headingArrow');
+    arrowGroup.style.display = 'none';  // Hidden until we have data
+
+    // Create arrow shaft (line)
+    const arrowLine = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    arrowLine.setAttribute('x1', '0');
+    arrowLine.setAttribute('y1', '0');
+    arrowLine.setAttribute('x2', '30');  // 30px length in SVG space
+    arrowLine.setAttribute('y2', '0');
+    arrowLine.setAttribute('stroke', '#f59e0b');
+    arrowLine.setAttribute('stroke-width', '3');
+    arrowLine.setAttribute('stroke-linecap', 'round');
+
+    // Create arrowhead (triangle)
+    const arrowHead = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+    arrowHead.setAttribute('points', '30,0 22,-5 22,5');  // Triangle at the tip
+    arrowHead.setAttribute('fill', '#f59e0b');
+    arrowHead.setAttribute('stroke', '#f59e0b');
+    arrowHead.setAttribute('stroke-width', '1');
+
+    // Create arrow tail (circle at base)
+    const arrowTail = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    arrowTail.setAttribute('cx', '0');
+    arrowTail.setAttribute('cy', '0');
+    arrowTail.setAttribute('r', '4');
+    arrowTail.setAttribute('fill', '#f59e0b');
+    arrowTail.setAttribute('stroke', '#fff');
+    arrowTail.setAttribute('stroke-width', '1.5');
+
+    arrowGroup.appendChild(arrowLine);
+    arrowGroup.appendChild(arrowHead);
+    arrowGroup.appendChild(arrowTail);
+    svg.appendChild(arrowGroup);
+
+    // Add SVG to chart container
+    chartDiv.style.position = 'relative';  // Ensure container is positioned
+    chartDiv.appendChild(svg);
+
+    this.headingArrowSvg = svg;
   }
 
   private async createPositionTimeChart(): Promise<void> {
@@ -941,6 +999,35 @@ export class PlotView implements View {
       // Update current position indicator (only keep one point)
       this.positionXYCurrentDataSeries.clear();
       this.positionXYCurrentDataSeries.append(x, y);
+
+      // Update SVG heading indicator if rotation data is available
+      if (this.headingArrowSvg && data.survive_pose.object.rotation &&
+          Array.isArray(data.survive_pose.object.rotation) &&
+          data.survive_pose.object.rotation.length >= 4) {
+        // Quaternion format is [w, x, y, z] as documented in survive_client.go:74
+        const [qw, qx, qy, qz] = data.survive_pose.object.rotation;
+
+        // Convert quaternion to yaw angle in radians
+        const heading_libsurvive = Math.atan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz));
+
+        // Transform heading from LibSurvive frame to plot frame (+90 degrees)
+        const heading = heading_libsurvive + Math.PI / 2.0;
+
+        // Convert data coordinates to pixel coordinates
+        const xAxis = this.positionXYChart.xAxes.get(0);
+        const yAxis = this.positionXYChart.yAxes.get(0);
+        const pixelX = xAxis.getCurrentCoordinateCalculator().getCoordinate(x);
+        const pixelY = yAxis.getCurrentCoordinateCalculator().getCoordinate(y);
+
+        // Update SVG arrow position and rotation
+        const arrowGroup = this.headingArrowSvg.querySelector('#headingArrow') as SVGElement;
+        if (arrowGroup) {
+          arrowGroup.style.display = 'block';
+          // Convert heading from radians to degrees, and flip Y axis for SVG coordinates
+          const headingDegrees = -(heading * 180 / Math.PI);
+          arrowGroup.setAttribute('transform', `translate(${pixelX}, ${pixelY}) rotate(${headingDegrees})`);
+        }
+      }
 
       // In follow mode, limit data points. In all data mode, keep everything
       if (this.followMode && this.positionXYDataSeries.count() > this.maxDataPoints) {
