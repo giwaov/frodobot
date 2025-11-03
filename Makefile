@@ -50,16 +50,17 @@ SURVIVE_CTL_SCRIPT = survive-server-ctl.sh
 
 # Frodo control (FRC-based controller)
 CONTROL_DIR = frodo-control
-CONTROL_BUILD_DIR_ARM = $(CONTROL_DIR)/build-arm
+CONTROL_BUILD_DIR_ARM = $(CONTROL_DIR)/build-arm-uclibc
 CONTROL_BUILD_DIR_X86 = $(CONTROL_DIR)/build
 CONTROL_BINARY_ARM = $(CONTROL_BUILD_DIR_ARM)/frodo-control
 CONTROL_BINARY_X86 = $(CONTROL_BUILD_DIR_X86)/frodo-control
-CONTROL_TOOLCHAIN = $(CONTROL_DIR)/arm-toolchain.cmake
+CONTROL_TOOLCHAIN = $(CONTROL_DIR)/arm-uclibc-toolchain.cmake
 CONTROL_REMOTE_PATH = /data/apps/frodo-control
 CONTROL_LOG_PATH = /data/frodo-control.log
 CONTROL_CTL_SCRIPT = frodo-control-ctl.sh
 CONTROL_CTL_REMOTE = /data/apps/frodo-control-ctl.sh
-ARM_SYSROOT = $(PWD)/arm-sysroot
+ARM_SYSROOT_UCLIBC = $(PWD)/arm-sysroot-uclibc
+UCLIBC_TOOLCHAIN = $(PWD)/toolchains/armv7-eabihf--uclibc--stable-2024.02-1
 
 # Version information
 VERSION := 1.0.0
@@ -452,25 +453,33 @@ clean-survive-server:
 
 # Build frodo-control for ARM (cross-compilation with static linking)
 build-control-arm:
-	@echo "Building frodo-control for ARM with static linking..."
+	@echo "Building frodo-control for ARM with uClibc toolchain..."
 	@if [ ! -f "$(CONTROL_TOOLCHAIN)" ]; then \
-		echo "Error: ARM toolchain file not found: $(CONTROL_TOOLCHAIN)"; \
+		echo "Error: ARM uClibc toolchain file not found: $(CONTROL_TOOLCHAIN)"; \
 		exit 1; \
 	fi
-	@if [ ! -d "$(ARM_SYSROOT)" ]; then \
-		echo "Error: ARM sysroot not found: $(ARM_SYSROOT)"; \
-		echo "Please build ARM dependencies first (protobuf, zlib, WPILib)"; \
+	@if [ ! -d "$(ARM_SYSROOT_UCLIBC)" ]; then \
+		echo "Error: ARM uClibc sysroot not found: $(ARM_SYSROOT_UCLIBC)"; \
+		echo "Please build ARM dependencies first:"; \
+		echo "  1. Run: ./build-uclibc-deps.sh (protobuf)"; \
+		echo "  2. Run: ./build-wpilib-uclibc.sh (WPILib)"; \
+		exit 1; \
+	fi
+	@if [ ! -d "$(UCLIBC_TOOLCHAIN)" ]; then \
+		echo "Error: uClibc toolchain not found: $(UCLIBC_TOOLCHAIN)"; \
+		echo "Download from: https://toolchains.bootlin.com/downloads/releases/toolchains/armv7-eabihf/tarballs/"; \
 		exit 1; \
 	fi
 	@mkdir -p $(CONTROL_BUILD_DIR_ARM)
 	cd $(CONTROL_BUILD_DIR_ARM) && \
 		cmake .. \
-			-DCMAKE_TOOLCHAIN_FILE=../arm-toolchain.cmake \
+			-DCMAKE_TOOLCHAIN_FILE=../arm-uclibc-toolchain.cmake \
 			-DCMAKE_BUILD_TYPE=Release && \
 		make -j$$(nproc)
-	@echo "✓ ARM binary built: $(CONTROL_BINARY_ARM) ($$(du -h $(CONTROL_BINARY_ARM) | cut -f1))"
+	@echo "✓ ARM uClibc binary built: $(CONTROL_BINARY_ARM) ($$(du -h $(CONTROL_BINARY_ARM) | cut -f1))"
 	@echo "  Architecture: $$(file $(CONTROL_BINARY_ARM) | cut -d: -f2)"
-	@echo "  Dynamic deps: $$(readelf -d $(CONTROL_BINARY_ARM) | grep NEEDED | wc -l) (system libs only)"
+	@echo "  Interpreter: $$(readelf -l $(CONTROL_BINARY_ARM) | grep interpreter | sed 's/.*\[\(.*\)\]/\1/')"
+	@echo "  Dynamic deps: $$(readelf -d $(CONTROL_BINARY_ARM) | grep NEEDED | wc -l) (uClibc only)"
 
 # Build frodo-control for x86_64 (local testing)
 build-control-x86:

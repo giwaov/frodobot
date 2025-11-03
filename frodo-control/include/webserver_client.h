@@ -135,7 +135,7 @@ public:
 
 private:
     void RunEventLoop();
-    void HandleMessage(const std::string& message);
+    void HandleMessage(const std::string& message, bool is_binary);
     RobotState ParseSensorData(const nlohmann::json& json);
 
     std::string host_;

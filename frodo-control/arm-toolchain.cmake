@@ -18,6 +18,7 @@ set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 # Search programs in the host environment
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 
-# Static linking
-set(CMAKE_EXE_LINKER_FLAGS "-static-libgcc -static-libstdc++ -pthread")
+# Static linking with dynamic pthread (uClibc compatibility)
+# Link everything statically except libc/pthread which must match kernel ABI
+set(CMAKE_EXE_LINKER_FLAGS "-static-libgcc -static-libstdc++ -pthread -Wl,--whole-archive -lpthread -Wl,--no-whole-archive")
 set(BUILD_SHARED_LIBS OFF)

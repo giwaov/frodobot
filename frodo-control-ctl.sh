@@ -5,7 +5,7 @@
 CONTROL_BIN="/data/apps/frodo-control"
 PID_FILE="/data/apps/frodo-control.pid"
 LOG_FILE="/data/frodo-control.log"
-WEBSERVER_HOST="localhost"
+WEBSERVER_HOST="127.0.0.1"  # Use IP instead of localhost for uClibc compatibility
 WEBSERVER_PORT="3000"
 
 get_pid() {

@@ -76,11 +76,11 @@ frodo-control/
 - **CMake**: Version 3.13 or higher
 - **Git**: For fetching dependencies
 
-**For ARM Cross-Compilation:**
-- **ARM Toolchain**: GCC 10+ with C++20 support
-  ```bash
-  sudo apt-get install g++-10-arm-linux-gnueabihf gcc-10-arm-linux-gnueabihf
-  ```
+**For ARM Cross-Compilation (uClibc):**
+- **Bootlin uClibc Toolchain**: ARMv7 EABIHF with GCC 12.3.0
+  - Download: https://toolchains.bootlin.com/downloads/releases/toolchains/armv7-eabihf/tarballs/armv7-eabihf--uclibc--stable-2024.02-1.tar.bz2
+  - Extract to: `/home/johnathan/devel/frodobot/toolchains/`
+  - Run relocate script: `./relocate-sdk.sh`
 
 **For x86_64 Local Build:**
 - **GCC/Clang**: With C++17 support
@@ -88,7 +88,7 @@ frodo-control/
 
 ### Build for ARM (Device)
 
-The ARM build uses a complete cross-compilation toolchain with static linking for portability.
+The ARM build uses a uClibc cross-compilation toolchain for compatibility with embedded devices.
 
 ```bash
 # From project root
@@ -96,10 +96,10 @@ make build-control-arm
 ```
 
 This will:
-1. Use the ARM toolchain file (`frodo-control/arm-toolchain.cmake`)
-2. Cross-compile for ARM with GCC 10 (C++20 support)
+1. Use the ARM uClibc toolchain file (`frodo-control/arm-uclibc-toolchain.cmake`)
+2. Cross-compile for ARMv7 with GCC 12.3.0 (uClibc)
 3. Statically link all application libraries
-4. Create `frodo-control/build-arm/frodo-control` binary (1.6 MB)
+4. Create `frodo-control/build-arm-uclibc/frodo-control` binary (2.0 MB)
 
 **What's included statically:**
 - WPILib v2024.3.2 (wpilibc, wpimath, wpiutil, wpinet, ntcore, hal)
@@ -109,8 +109,9 @@ This will:
 - nlohmann/json (header-only)
 - libgcc and libstdc++ (via `-static-libgcc -static-libstdc++`)
 
-**Dynamic dependencies (system only):**
-- libc.so.6, libm.so.6, libpthread.so.0, ld-linux-armhf.so.3
+**Dynamic dependencies (uClibc only):**
+- libc.so.0 (uClibc)
+- ld-uClibc.so.1 (uClibc dynamic linker)
 
 ### Build for Local Testing (x86_64)
 
@@ -135,74 +136,66 @@ This creates a native x86_64 binary for testing control algorithms without deplo
 - Uses `find_package()` to locate WPILib libraries
 - ARM cross-compilation via toolchain file
 
-**ARM Sysroot:**
-- Location: `/home/johnathan/devel/frodobot/arm-sysroot`
-- Contains pre-built ARM libraries and headers
+**ARM uClibc Sysroot:**
+- Location: `/home/johnathan/devel/frodobot/arm-sysroot-uclibc`
+- Contains pre-built ARM uClibc libraries and headers
 - Used by toolchain file to find dependencies
 
-**Toolchain File (`arm-toolchain.cmake`):**
+**Toolchain File (`arm-uclibc-toolchain.cmake`):**
 ```cmake
 set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_SYSTEM_PROCESSOR arm)
-set(CMAKE_C_COMPILER /usr/bin/arm-linux-gnueabihf-gcc-10)
-set(CMAKE_CXX_COMPILER /usr/bin/arm-linux-gnueabihf-g++-10)
-set(CMAKE_FIND_ROOT_PATH /path/to/arm-sysroot)
+set(UCLIBC_TOOLCHAIN /path/to/toolchains/armv7-eabihf--uclibc--stable-2024.02-1)
+set(CMAKE_C_COMPILER ${UCLIBC_TOOLCHAIN}/bin/arm-buildroot-linux-uclibcgnueabihf-gcc)
+set(CMAKE_CXX_COMPILER ${UCLIBC_TOOLCHAIN}/bin/arm-buildroot-linux-uclibcgnueabihf-g++)
+set(CMAKE_FIND_ROOT_PATH /path/to/arm-sysroot-uclibc)
 set(CMAKE_EXE_LINKER_FLAGS "-static-libgcc -static-libstdc++ -pthread")
 ```
 
 ### Rebuilding Dependencies
 
-If you need to rebuild the ARM libraries from scratch:
+If you need to rebuild the ARM uClibc libraries from scratch:
 
-**1. Build Protobuf 3.21.12 for ARM:**
+**1. Download and setup Bootlin uClibc toolchain:**
 ```bash
-cd /path/to/frodobot
-tar xzf protobuf-all-21.12.tar.gz
-mkdir protobuf-21.12-arm-build && cd protobuf-21.12-arm-build
-cmake ../protobuf-21.12/cmake \
-  -DCMAKE_BUILD_TYPE=Release \
-  -Dprotobuf_BUILD_TESTS=OFF \
-  -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-  -DBUILD_SHARED_LIBS=OFF \
-  -DCMAKE_C_COMPILER=arm-linux-gnueabihf-gcc-10 \
-  -DCMAKE_CXX_COMPILER=arm-linux-gnueabihf-g++-10 \
-  -DCMAKE_SYSTEM_NAME=Linux \
-  -DCMAKE_SYSTEM_PROCESSOR=arm \
-  -DCMAKE_INSTALL_PREFIX=/path/to/arm-sysroot
-make -j$(nproc) && make install
+cd /home/johnathan/devel/frodobot
+mkdir -p toolchains && cd toolchains
+wget https://toolchains.bootlin.com/downloads/releases/toolchains/armv7-eabihf/tarballs/armv7-eabihf--uclibc--stable-2024.02-1.tar.bz2
+tar xjf armv7-eabihf--uclibc--stable-2024.02-1.tar.bz2
+cd armv7-eabihf--uclibc--stable-2024.02-1
+./relocate-sdk.sh
 ```
 
-**2. Build zlib for ARM:**
+**2. Build zlib for ARM uClibc:**
 ```bash
-cd /path/to/frodobot
+cd /home/johnathan/devel/frodobot
+wget https://zlib.net/zlib-1.3.1.tar.gz
 tar xzf zlib-1.3.1.tar.gz && cd zlib-1.3.1
-CC=arm-linux-gnueabihf-gcc-10 AR=arm-linux-gnueabihf-ar \
-  ./configure --prefix=/path/to/arm-sysroot --static
+
+export UCLIBC_TOOLCHAIN=/home/johnathan/devel/frodobot/toolchains/armv7-eabihf--uclibc--stable-2024.02-1
+CC=$UCLIBC_TOOLCHAIN/bin/arm-buildroot-linux-uclibcgnueabihf-gcc \
+AR=$UCLIBC_TOOLCHAIN/bin/arm-buildroot-linux-uclibcgnueabihf-ar \
+  ./configure --prefix=/home/johnathan/devel/frodobot/arm-sysroot-uclibc --static
+
 make -j$(nproc) && make install
 ```
 
-**3. Build WPILib for ARM:**
+**3. Build Protobuf 3.21.12 for ARM uClibc:**
 ```bash
-cd /path/to/frodobot
-git clone https://github.com/wpilibsuite/allwpilib.git
-mkdir build-wpilib-arm && cd build-wpilib-arm
-cmake ../allwpilib \
-  -DWITH_JAVA=OFF \
-  -DWITH_CSCORE=OFF \
-  -DWITH_TESTS=OFF \
-  -DWITH_GUI=OFF \
-  -DWITH_SIMULATION_MODULES=OFF \
-  -DBUILD_SHARED_LIBS=OFF \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_C_COMPILER=arm-linux-gnueabihf-gcc-10 \
-  -DCMAKE_CXX_COMPILER=arm-linux-gnueabihf-g++-10 \
-  -DCMAKE_SYSTEM_NAME=Linux \
-  -DCMAKE_SYSTEM_PROCESSOR=arm \
-  -DCMAKE_INSTALL_PREFIX=/path/to/arm-sysroot \
-  -DCMAKE_PREFIX_PATH=/path/to/arm-sysroot \
-  -DProtobuf_PROTOC_EXECUTABLE=/usr/local/bin/protoc
-make -j$(nproc) && make install
+cd /home/johnathan/devel/frodobot
+./build-uclibc-deps.sh
 ```
+
+**4. Build WPILib for ARM uClibc:**
+```bash
+cd /home/johnathan/devel/frodobot
+# First, patch WPILib for uClibc (execinfo.h compatibility)
+# Then run:
+./build-wpilib-uclibc.sh
+```
+
+Note: WPILib requires a patch for uClibc compatibility (execinfo.h not available).
+The patch is in `allwpilib/wpiutil/src/main/native/unix/StackTrace.cpp`
 
 ### Troubleshooting
 
@@ -219,8 +212,13 @@ make -j$(nproc) && make install
   ls /path/to/arm-sysroot/include/wpimath/frc/controller/
   ```
 
-**Error: C++20 features not available (GCC 9.4)**
-- Install GCC 10+: `sudo apt-get install g++-10-arm-linux-gnueabihf`
+**Error: Binary won't run on device ("not found" error)**
+- Device likely uses uClibc instead of glibc
+- Use the uClibc toolchain build process documented above
+- Binary must be built with matching C library (uClibc vs glibc)
+
+**Error: C++20 features not available**
+- Use Bootlin toolchain with GCC 12.3.0 (included in uClibc toolchain)
 
 ## Deploying
 

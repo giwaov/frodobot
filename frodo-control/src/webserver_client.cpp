@@ -36,7 +36,8 @@ public:
         webSocket.setOnMessageCallback([this](const ix::WebSocketMessagePtr& msg) {
             if (msg->type == ix::WebSocketMessageType::Message) {
                 if (parent) {
-                    parent->HandleMessage(msg->str);
+                    // Pass message data and binary flag to HandleMessage
+                    parent->HandleMessage(msg->str, msg->binary);
                 }
             } else if (msg->type == ix::WebSocketMessageType::Open) {
                 std::lock_guard<std::mutex> lock(ws_mutex);
@@ -283,9 +284,19 @@ void WebServerClient::RunEventLoop() {
     std::cout << "WebSocket event loop integrated with IXWebSocket" << std::endl;
 }
 
-void WebServerClient::HandleMessage(const std::string& message) {
+void WebServerClient::HandleMessage(const std::string& message, bool is_binary) {
     try {
-        json j = json::parse(message);
+        json j;
+
+        // Parse as msgpack for binary messages, JSON for text messages
+        if (is_binary) {
+            // For binary messages, convert string to byte vector and parse as msgpack
+            std::vector<uint8_t> msgpack_data(message.begin(), message.end());
+            j = json::from_msgpack(msgpack_data);
+        } else {
+            // Parse as JSON for text messages
+            j = json::parse(message);
+        }
 
         // WebSocket sends SensorData directly (not wrapped)
         RobotState state = ParseSensorData(j);
