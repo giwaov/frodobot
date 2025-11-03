@@ -68,6 +68,63 @@ MotorCommand DifferentialDriveController::SetVelocity(
     return VelocityToCommand(linear_vel, angular_vel);
 }
 
+MotorCommand DifferentialDriveController::SetPositionTarget(
+    double current_x,
+    double current_y,
+    double current_heading,
+    double target_x,
+    double target_y) {
+
+    if (!enabled_) {
+        return MotorCommand{0, 0, 0, 0};
+    }
+
+    // Compute position error
+    double error_x = target_x - current_x;
+    double error_y = target_y - current_y;
+
+    // Compute distance and angle to target
+    double distance = std::sqrt(error_x * error_x + error_y * error_y);
+    double angle_to_target = std::atan2(error_y, error_x);
+
+    // Compute heading error (shortest angular distance)
+    double heading_error = angle_to_target - current_heading;
+    // Normalize to [-pi, pi]
+    while (heading_error > M_PI) heading_error -= 2.0 * M_PI;
+    while (heading_error < -M_PI) heading_error += 2.0 * M_PI;
+
+    // Position control gains (simple P controller)
+    double max_linear_speed = 0.5;  // m/s
+    double max_angular_speed = 2.0; // rad/s
+
+    // Linear velocity proportional to distance (saturate)
+    double linear_vel = gains_.position_kp * distance;
+    linear_vel = std::clamp(linear_vel, -max_linear_speed, max_linear_speed);
+
+    // Angular velocity proportional to heading error (saturate)
+    double angular_vel = gains_.heading_kp * heading_error;
+    angular_vel = std::clamp(angular_vel, -max_angular_speed, max_angular_speed);
+
+    // TESTING: Flip angular velocity sign
+    angular_vel = -angular_vel;
+
+    // Only rotate in place if we're very far from the target heading (>60°)
+    if (std::abs(heading_error) > 1.05) {  // ~60 degrees
+        linear_vel = 0.0;
+    }
+
+    // If we're very close to target (<5cm), stop
+    if (distance < 0.05) {
+        linear_vel = 0.0;
+        angular_vel = 0.0;
+    }
+
+    return VelocityToCommand(
+        units::meters_per_second_t(linear_vel),
+        units::radians_per_second_t(angular_vel)
+    );
+}
+
 frc::Pose2d DifferentialDriveController::GetPose() const {
     return current_pose_;
 }

@@ -116,6 +116,23 @@ public:
     );
 
     /**
+     * @brief Position control using LibSurvive feedback
+     * @param current_x Current X position (East) in meters
+     * @param current_y Current Y position (North) in meters
+     * @param current_heading Current heading in radians (from LibSurvive)
+     * @param target_x Target X position (East) in meters
+     * @param target_y Target Y position (North) in meters
+     * @return Motor command to reach target position
+     */
+    MotorCommand SetPositionTarget(
+        double current_x,
+        double current_y,
+        double current_heading,
+        double target_x,
+        double target_y
+    );
+
+    /**
      * @brief Get current estimated pose from odometry
      */
     frc::Pose2d GetPose() const;

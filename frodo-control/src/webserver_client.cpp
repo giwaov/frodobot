@@ -77,6 +77,32 @@ public:
         return ws_connected;
     }
 
+    bool SendWebSocketCommand(const std::string& cmd_type, const json& cmd_data) {
+        if (!ws_connected) {
+            return false;
+        }
+
+        try {
+            // Create command structure matching Go webserver format
+            json cmd;
+            cmd["type"] = cmd_type;
+            cmd["data"] = cmd_data;
+
+            // Serialize to msgpack
+            std::vector<uint8_t> msgpack_data = json::to_msgpack(cmd);
+
+            // Send as binary WebSocket message
+            auto result = webSocket.sendBinary(
+                std::string(msgpack_data.begin(), msgpack_data.end())
+            );
+
+            return result.success;
+        } catch (const std::exception& e) {
+            std::cerr << "Failed to send WebSocket command: " << e.what() << std::endl;
+            return false;
+        }
+    }
+
     // HTTP POST for motor commands (keep simple HTTP for commands)
     std::string HttpGet(const std::string& path) {
         int sock = socket(AF_INET, SOCK_STREAM, 0);
@@ -256,17 +282,15 @@ bool WebServerClient::SendMotorCommand(const MotorCommand& command) {
     }
 
     try {
-        // Create WebSocket command JSON (matching Go webserver format)
-        json cmd;
-        cmd["type"] = "motor";
-        cmd["data"]["speed"] = command.speed;
-        cmd["data"]["angular"] = command.angular;
-        cmd["data"]["front_led"] = command.front_led;
-        cmd["data"]["back_led"] = command.back_led;
+        // Create motor command data (matching Go webserver format)
+        json cmd_data;
+        cmd_data["speed"] = command.speed;
+        cmd_data["angular"] = command.angular;
+        cmd_data["front_led"] = command.front_led;
+        cmd_data["back_led"] = command.back_led;
 
-        std::string json_str = cmd.dump();
-
-        return impl_->HttpPost("/api/motor", json_str);
+        // Send via WebSocket as binary msgpack
+        return impl_->SendWebSocketCommand("motor", cmd_data);
     } catch (const std::exception& e) {
         std::cerr << "Failed to send motor command: " << e.what() << std::endl;
         return false;
@@ -296,6 +320,26 @@ void WebServerClient::HandleMessage(const std::string& message, bool is_binary) 
         } else {
             // Parse as JSON for text messages
             j = json::parse(message);
+        }
+
+        // Check if this is a command response (has "success" field) or telemetry data
+        if (j.contains("success")) {
+            // This is a command response
+            bool success = j["success"].get<bool>();
+            if (success) {
+                if (j.contains("message")) {
+                    std::string msg = j["message"].get<std::string>();
+                    // Only log non-motor commands to reduce spam
+                    if (msg.find("Motor command") == std::string::npos) {
+                        std::cout << "Command succeeded: " << msg << std::endl;
+                    }
+                }
+            } else {
+                if (j.contains("error")) {
+                    std::cerr << "Command failed: " << j["error"].get<std::string>() << std::endl;
+                }
+            }
+            return; // Don't process as telemetry
         }
 
         // WebSocket sends SensorData directly (not wrapped)
@@ -396,6 +440,7 @@ RobotState WebServerClient::ParseSensorData(const nlohmann::json& j) {
                     state.survive_z = obj["position"][2].get<double>();
                 }
                 if (obj.contains("rotation") && obj["rotation"].is_array() && obj["rotation"].size() >= 4) {
+                    // Quaternion format is [w, x, y, z] as documented in survive_client.go:74
                     state.survive_qw = obj["rotation"][0].get<double>();
                     state.survive_qx = obj["rotation"][1].get<double>();
                     state.survive_qy = obj["rotation"][2].get<double>();
