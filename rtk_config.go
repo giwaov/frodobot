@@ -119,7 +119,7 @@ func saveRTKConfig(config *RTKConfig) error {
 		return fmt.Errorf("failed to marshal RTK config: %v", err)
 	}
 
-	if err := os.WriteFile("/data/rtk_config.json", data, 0644); err != nil {
+	if err := os.WriteFile("/data/rtk_config.json", data, 0600); err != nil {
 		return fmt.Errorf("failed to write RTK config file: %v", err)
 	}
 

@@ -304,7 +304,7 @@ func ConnectToWiFi(ssid, password string, keyMgmt string) error {
 	newConfig := currentConfig + networkBlock
 
 	// Write updated configuration
-	if err := ioutil.WriteFile(wpaSupplicantConf, []byte(newConfig), 0644); err != nil {
+	if err := ioutil.WriteFile(wpaSupplicantConf, []byte(newConfig), 0600); err != nil {
 		return fmt.Errorf("failed to write wpa_supplicant config: %v", err)
 	}
 

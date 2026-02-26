@@ -156,7 +156,7 @@ func SaveAPConfig(config *APConfig) error {
 
 	// Write updated configuration
 	newConfig := strings.Join(newLines, "\n")
-	if err := ioutil.WriteFile(hostapdConfigPath, []byte(newConfig), 0644); err != nil {
+	if err := ioutil.WriteFile(hostapdConfigPath, []byte(newConfig), 0600); err != nil {
 		return fmt.Errorf("failed to write hostapd config: %v", err)
 	}
 

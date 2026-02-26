@@ -662,7 +662,7 @@ func SaveLTEConfig(config *LTEConfig) error {
 	content := fmt.Sprintf("APN=%s\nUSERNAME=%s\nPASSWORD=%s\nAUTO_CONNECT=%t\n",
 		config.APN, config.Username, config.Password, config.AutoConnect)
 
-	return os.WriteFile(lteConfigPath, []byte(content), 0644)
+	return os.WriteFile(lteConfigPath, []byte(content), 0600)
 }
 
 // Write quectel-CM arguments to /userdata/lte.env for system service
@@ -678,7 +678,7 @@ func writeLTEEnv(config *LTEConfig) error {
 	}
 
 	// Write to /userdata/lte.env for quectel.sh to read
-	if err := os.WriteFile("/userdata/lte.env", []byte(args), 0644); err != nil {
+	if err := os.WriteFile("/userdata/lte.env", []byte(args), 0600); err != nil {
 		return fmt.Errorf("failed to write lte.env: %v", err)
 	}
 

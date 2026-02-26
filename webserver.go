@@ -178,9 +178,34 @@ var (
 	startTime               time.Time
 	serialPort           io.Writer // Serial port for sending commands
 	serialPortMutex      sync.Mutex
-	upgrader             = websocket.Upgrader{
+	// allowedOrigins lists the origins permitted to connect via WebSocket.
+	// Add trusted origins here (e.g., "http://localhost:3000", "http://192.168.1.x:3000").
+	allowedOrigins = map[string]bool{
+		"http://localhost:3000":   true,
+		"http://127.0.0.1:3000":  true,
+		"http://localhost":       true,
+		"http://127.0.0.1":      true,
+	}
+
+	upgrader = websocket.Upgrader{
 		CheckOrigin: func(r *http.Request) bool {
-			return true // Allow all origins for now
+			origin := r.Header.Get("Origin")
+			// Allow requests with no Origin header (non-browser clients)
+			if origin == "" {
+				return true
+			}
+			// Check against the allow-list of trusted origins
+			if allowedOrigins[origin] {
+				return true
+			}
+			// Allow any origin on the local network (192.168.x.x, 10.x.x.x)
+			if strings.HasPrefix(origin, "http://192.168.") ||
+				strings.HasPrefix(origin, "http://10.") ||
+				strings.HasPrefix(origin, "http://172.") {
+				return true
+			}
+			log.Printf("WebSocket connection rejected: untrusted origin %q", origin)
+			return false
 		},
 	}
 )
